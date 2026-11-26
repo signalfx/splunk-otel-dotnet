@@ -33,6 +33,9 @@
 #nullable disable
 
 using System.Collections.Concurrent;
+#if NET
+using System.Threading.Channels;
+#endif
 using OpenTelemetry.Proto.Collector.Logs.V1;
 using Xunit.Abstractions;
 
@@ -49,6 +52,10 @@ public class MockContinuousProfilerCollector : IDisposable
     private readonly ITestOutputHelper _output;
     private readonly TestHttpServer _listener;
     private readonly BlockingCollection<ExportLogsServiceRequest> _logs = new(100); // bounded to avoid memory leak
+#if NET
+    // Each completed request also occupies a slot in the bounded collection above.
+    private readonly Channel<ExportLogsServiceRequest> _completedRequests = Channel.CreateUnbounded<ExportLogsServiceRequest>();
+#endif
 
     public MockContinuousProfilerCollector(ITestOutputHelper output, string host = "localhost")
     {
@@ -93,13 +100,26 @@ public class MockContinuousProfilerCollector : IDisposable
         ctx.GenerateEmptyProtobufResponse<ExportLogsServiceResponse>();
     }
 #else
+    internal async Task WaitForProfileAsync(Func<ExportLogsServiceRequest, bool> matchesProfile, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var request = await _completedRequests.Reader.ReadAsync(cancellationToken);
+            if (matchesProfile(request))
+            {
+                return;
+            }
+        }
+    }
+
     private async Task HandleHttpRequests(HttpContext ctx)
     {
         using var bodyStream = await ctx.ReadBodyToMemoryAsync();
-        var metricsMessage = ExportLogsServiceRequest.Parser.ParseFrom(bodyStream);
-        HandleLogsMessage(metricsMessage);
+        var logsMessage = ExportLogsServiceRequest.Parser.ParseFrom(bodyStream);
+        HandleLogsMessage(logsMessage);
 
         await ctx.GenerateEmptyProtobufResponseAsync<ExportLogsServiceResponse>();
+        _completedRequests.Writer.TryWrite(logsMessage);
     }
 #endif
 

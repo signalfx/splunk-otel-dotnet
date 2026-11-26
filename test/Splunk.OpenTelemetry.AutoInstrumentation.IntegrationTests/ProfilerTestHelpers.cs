@@ -14,7 +14,9 @@
 // limitations under the License.
 // </copyright>
 
+using System.IO.Compression;
 using Google.Protobuf.Collections;
+using OpenTelemetry.Proto.Collector.Logs.V1;
 using OpenTelemetry.Proto.Common.V1;
 using OpenTelemetry.Proto.Logs.V1;
 using Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
@@ -104,6 +106,22 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests
 
             var stackTrace = string.Join("\n", frames);
             return stackTrace.Split([expectedStackTrace], StringSplitOptions.None).Length - 1;
+        }
+
+        internal static IEnumerable<Profile> GetProfilesWithAttribute(ExportLogsServiceRequest request, string key, string value)
+        {
+            return request.ResourceLogs
+                .SelectMany(resource => resource.ScopeLogs)
+                .SelectMany(scope => scope.LogRecords)
+                .Where(record => record.Attributes.Any(attribute => attribute.Key == key && attribute.Value.StringValue == value))
+                .Select(ReadProfile);
+        }
+
+        internal static Profile ReadProfile(LogRecord record)
+        {
+            using var memoryStream = new MemoryStream(Convert.FromBase64String(record.Body.StringValue));
+            using var gzipStream = new GZipStream(memoryStream, CompressionMode.Decompress);
+            return Vendors.ProtoBuf.Serializer.Deserialize<Profile>(gzipStream);
         }
     }
 }
