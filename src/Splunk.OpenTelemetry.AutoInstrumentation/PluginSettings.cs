@@ -44,23 +44,23 @@ internal class PluginSettings
         TraceResponseHeaderEnabled = source.GetBool(ConfigurationKeys.Splunk.TraceResponseHeaderEnabled) ?? Constants.DefaultTraceResponseHeaderEnabled;
         var otlpEndpoint = source.GetString(ConfigurationKeys.OpenTelemetry.OtlpEndpoint);
         IsOtlpEndpointSet = !string.IsNullOrEmpty(otlpEndpoint);
-        OpAmpRemoteConfigEnabled = source.GetBool(ConfigurationKeys.Splunk.OpAmp.RemoteConfig) ?? false;
+        OpAmpRemoteConfigEnabled = !IsRealmConfigured && source.GetBool(ConfigurationKeys.Splunk.OpAmp.RemoteConfig) == true;
 
-        SnapshotsEnabled = source.GetBool(ConfigurationKeys.Splunk.Snapshots.Enabled) ?? false;
+        SnapshotsEnabled = !IsRealmConfigured && source.GetBool(ConfigurationKeys.Splunk.Snapshots.Enabled) == true;
         var snapshotInterval = source.GetInt32(ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs) ?? Constants.DefaultSnapshotSamplingIntervalMs;
         SnapshotsSamplingInterval = PluginSettingsHelper.GetFinalSnapshotSamplingInterval(snapshotInterval);
         var configuredSelectionRate = source.GetDouble(ConfigurationKeys.Splunk.Snapshots.SelectionRate) ?? Constants.DefaultSnapshotSelectionRate;
         SnapshotsSelectionRate = PluginSettingsHelper.GetFinalSnapshotSelectionProbability(configuredSelectionRate);
-        HighResolutionTimerEnabled = source.GetBool(ConfigurationKeys.Splunk.Snapshots.HighResolutionTimerEnabled) ?? false;
+        HighResolutionTimerEnabled = !IsRealmConfigured && source.GetBool(ConfigurationKeys.Splunk.Snapshots.HighResolutionTimerEnabled) == true;
 
-        CpuProfilerEnabled = source.GetBool(ConfigurationKeys.Splunk.AlwaysOnProfiler.CpuProfilerEnabled) ?? false;
+        CpuProfilerEnabled = !IsRealmConfigured && source.GetBool(ConfigurationKeys.Splunk.AlwaysOnProfiler.CpuProfilerEnabled) == true;
         var callStackInterval = source.GetInt32(ConfigurationKeys.Splunk.AlwaysOnProfiler.CallStackInterval) ?? Constants.DefaultSamplingInterval;
         CpuProfilerCallStackInterval = CpuProfilerEnabled || OpAmpRemoteConfigEnabled
             ? PluginSettingsHelper.GetFinalContinuousSamplingInterval(callStackInterval, SnapshotsEnabled, SnapshotsSamplingInterval)
             : Constants.DefaultSamplingInterval;
 
 #if NET
-        MemoryProfilerEnabled = source.GetBool(ConfigurationKeys.Splunk.AlwaysOnProfiler.MemoryProfilerEnabled) ?? Constants.DefaultHighResolutionTimer;
+        MemoryProfilerEnabled = !IsRealmConfigured && (source.GetBool(ConfigurationKeys.Splunk.AlwaysOnProfiler.MemoryProfilerEnabled) ?? Constants.DefaultHighResolutionTimer);
         var maxMemorySamplesPerMinute = source.GetInt32(ConfigurationKeys.Splunk.AlwaysOnProfiler.ProfilerMaxMemorySamples) ?? Constants.DefaultMaxMemorySamples;
         MemoryProfilerMaxMemorySamplesPerMinute = PluginSettingsHelper.GetFinalMaxMemorySamples(maxMemorySamplesPerMinute);
 #endif
@@ -69,7 +69,10 @@ internal class PluginSettings
         var exportInterval = source.GetInt32(ConfigurationKeys.Splunk.AlwaysOnProfiler.ProfilerExportInterval) ?? Constants.DefaultProfilerExportInterval;
         ProfilerExportInterval = PluginSettingsHelper.GetFinalExportInterval(exportInterval);
 
-        ProfilerLogsEndpoint = PluginSettingsHelper.GetProfilerLogsEndpoint(source, otlpEndpoint == null ? null : new Uri(otlpEndpoint));
+        if (!IsRealmConfigured)
+        {
+            ProfilerLogsEndpoint = PluginSettingsHelper.GetProfilerLogsEndpoint(source, otlpEndpoint == null ? null : new Uri(otlpEndpoint));
+        }
     }
 
     internal PluginSettings(YamlRoot configuration, string? fileName = null)
@@ -146,6 +149,8 @@ internal class PluginSettings
     public double SnapshotsSelectionRate { get; set; }
 
     public string Realm { get; }
+
+    public bool IsRealmConfigured => !string.IsNullOrEmpty(Realm) && Realm != Constants.None;
 
     public string? AccessToken { get; }
 

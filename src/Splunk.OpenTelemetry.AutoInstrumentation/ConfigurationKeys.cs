@@ -122,6 +122,11 @@ internal static class ConfigurationKeys
     public static class OpenTelemetry
     {
         /// <summary>
+        /// Configuration key for enabling logs.
+        /// </summary>
+        public const string LogsEnabled = "OTEL_DOTNET_AUTO_LOGS_ENABLED";
+
+        /// <summary>
         /// Configuration key for OTLP endpoint.
         /// </summary>
         public const string OtlpEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT";
