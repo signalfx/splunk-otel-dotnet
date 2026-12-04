@@ -18,6 +18,9 @@
     <None Update="config.yaml">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Update="config-realm.yaml">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="config-otlp-defaults.yaml">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

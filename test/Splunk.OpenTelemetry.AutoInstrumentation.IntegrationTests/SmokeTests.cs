@@ -73,6 +73,31 @@ public class SmokeTests : TestHelper, IDisposable
         collector.AssertExpectations();
     }
 
+#if NET
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    [Trait("Category", "EndToEnd")]
+    public void RealmWithUnusedLogExporterStillExportsTraces(string? logsEnabled)
+    {
+        using var collector = new MockSpansCollector(Output);
+        SetExporter(collector);
+        collector.Expect("MyCompany.MyProduct.MyLibrary");
+
+        SetEnvironmentVariable("CORECLR_ENABLE_PROFILING", "0");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "false");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES", "MyCompany.MyProduct.MyLibrary");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_FAIL_FAST_ENABLED", "true");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", logsEnabled);
+        SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "invalid-exporter");
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
+
+        RunTestApplication(TestSettingsWithDefaultArgs());
+
+        collector.AssertExpectations();
+    }
+#endif
+
     [Fact]
     [Trait("Category", "EndToEnd")]
     public void SdkOptionLimits()
@@ -431,6 +456,95 @@ public class SmokeTests : TestHelper, IDisposable
 
     [Fact]
     [Trait("Category", "EndToEnd")]
+    public void RealmDisablesLogBridgesAndProfiling()
+    {
+        using var opAmpServer = new MockOpAmpServer(Output);
+        var logsDirectory = DirectoryHelpers.CreateTempDirectory();
+
+        try
+        {
+            EnableBytecodeInstrumentation();
+            SetEnvironmentVariable("SPLUNK_REALM", "us0");
+            SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318");
+            SetEnvironmentVariable("SKIP_TELEMETRY_EMISSION", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOG_DIRECTORY", logsDirectory.FullName);
+
+            SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "otlp");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_LOG4NET_INSTRUMENTATION_ENABLED", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_NLOG_INSTRUMENTATION_ENABLED", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE", "true");
+            SetEnvironmentVariable("SPLUNK_PROFILER_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_PROFILER_MEMORY_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_SNAPSHOT_PROFILER_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG", "true");
+
+            var payload = RunTestApplicationAndAssertEffectiveConfig(
+                opAmpServer,
+                HasEffectiveConfigPayload,
+                "environment",
+                ExpectedEnvVarConfigContentType,
+                frame => ReportsEffectiveConfigCapability(frame) &&
+                    !((AgentCapabilities)frame.Capabilities).HasFlag(AgentCapabilities.AcceptsRemoteConfig));
+
+            var config = ParseEnvironmentConfigPayload(payload);
+            Assert.Equal("none", config["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]);
+            Assert.Equal("false", config["SPLUNK_PROFILER_ENABLED"]);
+            Assert.Equal("false", config["SPLUNK_PROFILER_MEMORY_ENABLED"]);
+            Assert.Equal("false", config["SPLUNK_SNAPSHOT_PROFILER_ENABLED"]);
+
+            var upstreamLog = File.ReadAllLines(logsDirectory.GetFiles("otel-dotnet-auto-*-Managed-*.log").Single().FullName);
+            Assert.Contains(upstreamLog, line => line.Contains("EnableLog4NetBridge=False, EnableNLogBridge=False"));
+            var enabledInstrumentations = Assert.Single(upstreamLog, line => line.Contains("EnabledInstrumentations:"));
+            Assert.DoesNotContain("ILogger", enabledInstrumentations);
+            Assert.Contains("Log4Net", enabledInstrumentations);
+            Assert.Contains("NLog", enabledInstrumentations);
+
+            var splunkLog = File.ReadAllText(logsDirectory.GetFiles("otel-dotnet-auto-*-Splunk-*.log").Single().FullName);
+            Assert.Contains("[Warning] Log bridges and profiling are disabled because SPLUNK_REALM is set.", splunkLog);
+        }
+        finally
+        {
+            logsDirectory.Delete(true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "EndToEnd")]
+    public void RealmIsIgnoredWithFileBasedConfiguration()
+    {
+        const string configFile = "config-realm.yaml";
+        using var opAmpServer = new MockOpAmpServer(Output);
+        using var profilesCollector = new MockContinuousProfilerCollector(Output);
+
+        EnableBytecodeInstrumentation();
+        EnableFileBasedConfig(configFile);
+        SetExporter(profilesCollector);
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
+        SetEnvironmentVariable("SKIP_TELEMETRY_EMISSION", "true");
+
+        var payload = RunTestApplicationAndAssertEffectiveConfig(
+            opAmpServer,
+            HasEffectiveConfigPayload,
+            GetFileBasedConfigPath(configFile),
+            ExpectedYamlConfigContentType,
+            frame => ReportsEffectiveConfigCapability(frame) &&
+                ((AgentCapabilities)frame.Capabilities).HasFlag(AgentCapabilities.AcceptsRemoteConfig));
+
+        Assert.Contains("endpoint: \"http://localhost:4318/v1/traces\"", payload);
+        Assert.Contains("logger_provider:", payload);
+        Assert.Contains("endpoint: \"http://localhost:4318/v1/logs\"", payload);
+        Assert.Contains("cpu_profiler:", payload);
+        Assert.Contains("callgraphs:", payload);
+#if NET
+        Assert.Contains("memory_profiler:", payload);
+#endif
+    }
+
+    [Fact]
+    [Trait("Category", "EndToEnd")]
     public void EffectiveEnvVarConfigUsesResolvedOtlpProtocol()
     {
         using var opAmpServer = new MockOpAmpServer(Output);
@@ -758,9 +872,10 @@ public class SmokeTests : TestHelper, IDisposable
         MockOpAmpServer opAmpServer,
         Func<string, bool> effectiveConfigPredicate,
         string fileName,
-        string contentType)
+        string contentType,
+        Func<AgentToServer, bool>? capabilityPredicate = null)
     {
-        opAmpServer.Expect(ReportsEffectiveConfigCapability, "Reports effective config capability");
+        opAmpServer.Expect(capabilityPredicate ?? ReportsEffectiveConfigCapability, "Reports expected OpAMP capabilities");
         opAmpServer.ExpectEffectiveConfigPayload(
             fileName,
             contentType,

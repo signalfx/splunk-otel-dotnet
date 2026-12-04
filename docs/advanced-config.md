@@ -59,13 +59,15 @@ Note: .NET Framework apps can read settings also from `Web.config` and `App.conf
 | `SPLUNK_TRACE_RESPONSE_HEADER_ENABLED` | `true`  | Enables Splunk RUM integration.                                                                                   |
 | `SPLUNK_OPAMP_REMOTE_CONFIG`           | `false` | Enables OpAMP remote configuration for CPU profiling, memory profiling, and Callgraphs. [2]                       |
 
-- [1]: By default, instrumentation libraries are configured to send to a local
-  collector. If `SPLUNK_REALM` is set to
-  anything besides `none` then the `OTEL_EXPORTER_*_ENDPOINT` is set to an
-  [endpoint](https://dev.splunk.com/observability/docs/realms_in_endpoints/)
-  based on the defined realm. If both `SPLUNK_REALM` and
-  `OTEL_EXPORTER_*_ENDPOINT` are set then `OTEL_EXPORTER_*_ENDPOINT` takes
-  precedence.
+- [1]: With environment-based configuration, instrumentation libraries send
+  traces and metrics to a local collector by default.
+  Set `SPLUNK_REALM` to a realm such as `us0` to select the
+  [direct ingest endpoints](https://dev.splunk.com/observability/docs/realms_in_endpoints/).
+  `OTEL_EXPORTER_OTLP_ENDPOINT` takes precedence for routing.
+  A realm other than `none` disables the `ILogger`, `log4net`, and `NLog`
+  bridges and CPU, memory, and Callgraph profiling. This also disables OpAMP
+  remote profiling. The restriction applies with any OTLP endpoint.
+  The distribution logs a warning on startup.
 - [2]: Remote configuration requires OpAMP. It initializes the continuous and
   Callgraph profiling pipelines and can add overhead even while profiling is
   disabled. See [OpAMP runtime behavior](opamp-config.md#runtime-behavior).
