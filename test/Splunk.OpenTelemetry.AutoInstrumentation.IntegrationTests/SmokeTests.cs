@@ -74,9 +74,11 @@ public class SmokeTests : TestHelper, IDisposable
     }
 
 #if NET
-    [Fact]
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
     [Trait("Category", "EndToEnd")]
-    public void RealmWithDisabledLogsStillExportsTraces()
+    public void RealmWithUnusedLogExporterStillExportsTraces(string? logsEnabled)
     {
         using var collector = new MockSpansCollector(Output);
         SetExporter(collector);
@@ -86,7 +88,7 @@ public class SmokeTests : TestHelper, IDisposable
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "false");
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES", "MyCompany.MyProduct.MyLibrary");
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_FAIL_FAST_ENABLED", "true");
-        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "false");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", logsEnabled);
         SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "invalid-exporter");
         SetEnvironmentVariable("SPLUNK_REALM", "us0");
 

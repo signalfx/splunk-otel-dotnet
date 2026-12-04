@@ -127,6 +127,21 @@ internal static class ConfigurationKeys
         public const string LogsEnabled = "OTEL_DOTNET_AUTO_LOGS_ENABLED";
 
         /// <summary>
+        /// Configuration key for enabling ILogger instrumentation.
+        /// </summary>
+        public const string ILoggerInstrumentationEnabled = "OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED";
+
+        /// <summary>
+        /// Configuration key for enabling the log4net bridge.
+        /// </summary>
+        public const string EnableLog4NetBridge = "OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE";
+
+        /// <summary>
+        /// Configuration key for enabling the NLog bridge.
+        /// </summary>
+        public const string EnableNLogBridge = "OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE";
+
+        /// <summary>
         /// Configuration key for OTLP endpoint.
         /// </summary>
         public const string OtlpEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT";
