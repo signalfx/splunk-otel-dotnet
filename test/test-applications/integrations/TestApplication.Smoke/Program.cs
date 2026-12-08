@@ -30,11 +30,38 @@ public class Program
 
     public static void Main(string[] args)
     {
+#if NET
+        if (args is ["--print-log-bridge-settings"])
+        {
+            string[] bridgeSettings =
+            [
+                "OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED",
+                "OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE",
+                "OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE"
+            ];
+
+            foreach (var setting in bridgeSettings)
+            {
+                Console.WriteLine($"{setting}={Environment.GetEnvironmentVariable(setting)}");
+            }
+
+            return;
+        }
+#endif
+
         ConsoleHelper.WriteSplashScreen(args);
 
         // This is needed to verify OpAmp effective config reporting when ILogger integration is used.
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
         var logger = loggerFactory.CreateLogger<Program>();
+
+#if NET
+        if (args is ["--print-child-log-bridge-settings"])
+        {
+            PrintChildLogBridgeSettings();
+            return;
+        }
+#endif
 
         if (Environment.GetEnvironmentVariable("SKIP_TELEMETRY_EMISSION") == "true")
         {
@@ -55,6 +82,28 @@ public class Program
 
         WaitIfLongRunning();
     }
+
+#if NET
+    private static void PrintChildLogBridgeSettings()
+    {
+        var startInfo = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+        startInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
+        startInfo.ArgumentList.Add("--print-log-bridge-settings");
+        startInfo.Environment["SPLUNK_REALM"] = "none";
+
+        using var childProcess = Process.Start(startInfo)!;
+        if (!childProcess.WaitForExit(TimeSpan.FromSeconds(30)))
+        {
+            childProcess.Kill();
+            throw new InvalidOperationException("The child process did not exit within 30 seconds.");
+        }
+
+        if (childProcess.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"The child process exited with code {childProcess.ExitCode}.");
+        }
+    }
+#endif
 
     private static void WaitIfLongRunning()
     {

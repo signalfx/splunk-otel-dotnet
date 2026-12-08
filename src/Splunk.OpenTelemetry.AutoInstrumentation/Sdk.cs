@@ -27,25 +27,11 @@ internal class Sdk
     {
         if (isRealmConfigured)
         {
-            DisableLogBridges();
+            UpstreamLogBridgeConfigurator.Disable();
             _log.Warning($"Log bridges and profiling are disabled because {ConfigurationKeys.Splunk.Realm} is set.");
         }
 
         ServiceNameWarning.Instance.SendOnMissingServiceName(_log);
         SdkLimitOptionsConfigurator.Configure();
-    }
-
-    private static void DisableLogBridges()
-    {
-        // Disabled logs already suppress the bridges.
-        if (new EnvironmentConfigurationSource().GetBool(ConfigurationKeys.OpenTelemetry.LogsEnabled) == false)
-        {
-            return;
-        }
-
-        // OpenTelemetry will read these flags when it loads its log settings. Keep trace context injection enabled.
-        Environment.SetEnvironmentVariable(ConfigurationKeys.OpenTelemetry.ILoggerInstrumentationEnabled, "false");
-        Environment.SetEnvironmentVariable(ConfigurationKeys.OpenTelemetry.EnableLog4NetBridge, "false");
-        Environment.SetEnvironmentVariable(ConfigurationKeys.OpenTelemetry.EnableNLogBridge, "false");
     }
 }

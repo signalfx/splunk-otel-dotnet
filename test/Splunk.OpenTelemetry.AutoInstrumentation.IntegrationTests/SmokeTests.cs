@@ -77,6 +77,7 @@ public class SmokeTests : TestHelper, IDisposable
     [Theory]
     [InlineData(null)]
     [InlineData("false")]
+    [InlineData("true")]
     [Trait("Category", "EndToEnd")]
     public void RealmWithUnusedLogExporterStillExportsTraces(string? logsEnabled)
     {
@@ -95,6 +96,34 @@ public class SmokeTests : TestHelper, IDisposable
         RunTestApplication(TestSettingsWithDefaultArgs());
 
         collector.AssertExpectations();
+    }
+
+    [Fact]
+    [Trait("Category", "EndToEnd")]
+    public void RealmPreservesLogBridgeSettingsForChildProcess()
+    {
+        string[] bridgeSettings =
+        [
+            "OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED",
+            "OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE",
+            "OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE"
+        ];
+
+        EnableBytecodeInstrumentation();
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
+        SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
+        foreach (var setting in bridgeSettings)
+        {
+            SetEnvironmentVariable(setting, "true");
+        }
+
+        var (standardOutput, _, _) = RunTestApplication(new TestSettings { Arguments = "--print-child-log-bridge-settings" });
+
+        foreach (var setting in bridgeSettings)
+        {
+            Assert.Contains($"{setting}=true", standardOutput);
+        }
     }
 #endif
 
