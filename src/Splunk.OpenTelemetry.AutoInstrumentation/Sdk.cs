@@ -14,6 +14,7 @@
 // limitations under the License.
 // </copyright>
 
+using Splunk.OpenTelemetry.AutoInstrumentation.Configuration;
 using Splunk.OpenTelemetry.AutoInstrumentation.Logging;
 
 namespace Splunk.OpenTelemetry.AutoInstrumentation;
@@ -22,8 +23,14 @@ internal class Sdk
 {
     private readonly ILogger _log = new Logger();
 
-    public void Initializing()
+    public void Initializing(bool isRealmConfigured)
     {
+        if (isRealmConfigured)
+        {
+            UpstreamLogBridgeConfigurator.Disable();
+            _log.Warning($"Log bridges and profiling are disabled because {ConfigurationKeys.Splunk.Realm} is set.");
+        }
+
         ServiceNameWarning.Instance.SendOnMissingServiceName(_log);
         SdkLimitOptionsConfigurator.Configure();
     }
