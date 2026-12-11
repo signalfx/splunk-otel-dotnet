@@ -34,4 +34,4 @@ distribution:
           endpoint: ${SPLUNK_PROFILER_LOGS_ENDPOINT}
       always_on:
         cpu_profiler:
-          sampling_interval: 1000
+          sampling_interval: ${SPLUNK_PROFILER_CALL_STACK_INTERVAL}

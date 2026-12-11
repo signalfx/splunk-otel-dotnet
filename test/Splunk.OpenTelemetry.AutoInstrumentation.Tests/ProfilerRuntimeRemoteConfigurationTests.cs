@@ -33,7 +33,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         bool remoteConfigurationEnabled,
         uint expectedSamplingInterval)
     {
-        ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot
+        var settings = new PluginSettings(new YamlRoot
         {
             OpampDevelopment = new OpampDevelopment
             {
@@ -42,8 +42,10 @@ public class ProfilerRuntimeRemoteConfigurationTests
                     RemoteConfig = remoteConfigurationEnabled ? new object() : null
                 }
             }
-        }));
+        });
+        ProfilerRuntimeConfiguration.Initialize(settings);
 
+        Assert.Equal((uint)Constants.DefaultSamplingInterval, settings.CpuProfilerCallStackInterval);
         Assert.False(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
         Assert.Equal(expectedSamplingInterval, ProfilerRuntimeConfiguration.StartupCpuProfilerCallStackInterval);
     }
