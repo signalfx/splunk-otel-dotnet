@@ -161,6 +161,45 @@ jobs:
             10.0.404
             11.0.100
       - run: ./build.cmd NuGetWorkflow
+      - name: Record NuGet release dependencies
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $packageDir = (Resolve-Path NuGetPackage).Path
+          $packages = @(Get-ChildItem -LiteralPath $packageDir -Filter 'Splunk.OpenTelemetry.AutoInstrumentation.*.nupkg' -File)
+          if ($packages.Count -ne 1) { throw 'Expected one Splunk release package' }
+          $package = $packages[0]
+          $version = $package.BaseName.Substring('Splunk.OpenTelemetry.AutoInstrumentation.'.Length)
+          $lockPath = Join-Path $env:RUNNER_TEMP 'packages.lock.json'
+          $project = 'test/test-applications/nuget-package/TestApplication.SelfContained/TestApplication.SelfContained.csproj'
+          dotnet restore $project -p:SelfContained=false "-p:NuGetPackageVersion=[$version]" "-p:RestoreAdditionalProjectSources=$packageDir" --use-lock-file --lock-file-path $lockPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json -AsHashtable
+          $sha512 = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA512).Hash
+          $contentHash = [Convert]::ToBase64String([Convert]::FromHexString($sha512))
+          $frameworks = [ordered]@{
+            net462 = '.NETFramework,Version=v4.6.2'
+            'net10.0' = 'net10.0'
+            'net11.0' = 'net11.0'
+          }
+          foreach ($tfm in $frameworks.Keys) {
+            $lockKey = $frameworks[$tfm]
+            if (-not $lock.dependencies.ContainsKey($lockKey)) { throw "Missing NuGet lockfile target for $tfm" }
+            $resolved = $lock.dependencies[$lockKey]['Splunk.OpenTelemetry.AutoInstrumentation']
+            if ($resolved.contentHash -cne $contentHash) { throw "Restore did not use the release package for $tfm" }
+
+            # Syft keeps the first dependency list it sees for a package name and version.
+            $scopedLock = [ordered]@{ version = $lock.version; dependencies = [ordered]@{} }
+            foreach ($target in $lock.dependencies.Keys) {
+              if ($target -eq $lockKey -or $target.StartsWith("$lockKey/", [StringComparison]::Ordinal)) {
+                $scopedLock.dependencies[$target] = $lock.dependencies[$target]
+              }
+            }
+            $frameworkDir = Join-Path $packageDir "nuget-dependencies/$tfm"
+            New-Item -ItemType Directory -Path $frameworkDir -Force | Out-Null
+            $scopedLock | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $frameworkDir 'packages.lock.json')
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nuget-package
@@ -227,19 +266,63 @@ jobs:
       - run: cp bin-windows-2022/InstallationScripts/splunk-otel-dotnet-install.sh ./splunk-otel-dotnet-install.sh
       - run: cp bin-windows-2022/InstallationScripts/Splunk.OTel.DotNet.psm1 ./Splunk.OTel.DotNet.psm1
       - run: cp bin-windows-2022/Matrix/splunk-otel-dotnet-metadata.yaml ./splunk-otel-dotnet-metadata.yaml
+      - name: Prepare SBOM source from release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          sbom_source="$RUNNER_TEMP/sbom-source"
+          mkdir -p "$sbom_source"
+          cp ./nuget-package/*.nupkg ./
+          for archive in ./*.zip ./*.nupkg; do
+            unzip -q "$archive" -d "$sbom_source/${archive##*/}"
+          done
+          cp -R ./nuget-package/nuget-dependencies "$sbom_source/"
+          cp ./splunk-otel-dotnet-install.sh ./Splunk.OTel.DotNet.psm1 ./splunk-otel-dotnet-metadata.yaml "$sbom_source/"
+      - name: Generate release SBOM
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        env:
+          SYFT_SOURCE_NAME: Splunk Distribution of OpenTelemetry .NET
+          SYFT_SOURCE_VERSION: ${{ github.ref_name }}
+          SYFT_FILE_METADATA_SELECTION: all
+          SYFT_FILE_METADATA_DIGESTS: sha1,sha256
+        with:
+          output-file: ${{ runner.temp }}/sbom-raw.spdx.json
+          path: ${{ runner.temp }}/sbom-source
+          format: spdx-json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Finalize release SBOM
+        run: |
+          python3 scripts/finalize-release-sbom.py "$RUNNER_TEMP/sbom-source" \
+            "$RUNNER_TEMP/sbom-raw.spdx.json" --nuget-package ./*.nupkg --output ./sbom.spdx.json
+      - name: Validate release SBOM against the SPDX 2.3 schema
+        shell: pwsh
+        run: |
+          $schemaPath = Join-Path $env:RUNNER_TEMP 'spdx-2.3-schema.json'
+          $schemaUrl = 'https://raw.githubusercontent.com/spdx/spdx-spec/aadf3b0b8dbbabdb4d880b0fc714255fea436ff7/schemas/spdx-schema.json'
+          Invoke-WebRequest -Uri $schemaUrl -OutFile $schemaPath
+          $schemaHash = (Get-FileHash -LiteralPath $schemaPath -Algorithm SHA256).Hash
+          if ($schemaHash -ne '239208B7AC287B3CF5D9A9AF23F9D69863971102A5E1587A27A398B43490B89B') {
+            throw 'SPDX 2.3 schema checksum mismatch'
+          }
+          if (-not (Test-Json -LiteralPath 'sbom.spdx.json' -SchemaFile $schemaPath -ErrorAction Stop)) {
+            throw 'Release SBOM failed SPDX 2.3 schema validation'
+          }
       - name: Calculate checksums
-        run: sha256sum ./*.zip ./nuget-package/*.nupkg ./splunk-otel-dotnet-install.sh ./Splunk.OTel.DotNet.psm1 >> checksums.txt
+        run: |
+          sha256sum ./*.zip ./*.nupkg ./splunk-otel-dotnet-install.sh ./Splunk.OTel.DotNet.psm1 ./splunk-otel-dotnet-metadata.yaml ./sbom.spdx.json > checksums.txt
       - name: Attest release files
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             ./*.zip
-            ./nuget-package/*.nupkg
+            ./*.nupkg
             ./splunk-otel-dotnet-install.sh
             ./Splunk.OTel.DotNet.psm1
             ./checksums.txt
             ./splunk-otel-dotnet-metadata.yaml
+            ./sbom.spdx.json
       - name: Create Release
-        run: gh release create ${{ github.ref_name }} --title ${{ github.ref_name }} --verify-tag --draft ./*.zip ./nuget-package/*.nupkg ./splunk-otel-dotnet-install.sh ./Splunk.OTel.DotNet.psm1 checksums.txt ./splunk-otel-dotnet-metadata.yaml
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --draft ./*.zip ./*.nupkg ./splunk-otel-dotnet-install.sh ./Splunk.OTel.DotNet.psm1 checksums.txt ./splunk-otel-dotnet-metadata.yaml ./sbom.spdx.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
