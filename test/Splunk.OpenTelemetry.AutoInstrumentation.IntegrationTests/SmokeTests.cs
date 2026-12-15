@@ -106,18 +106,20 @@ public class SmokeTests : TestHelper, IDisposable
 #if NET
     [Fact]
     [Trait("Category", "EndToEnd")]
-    public void SubmitLogs()
+    public async Task SubmitLogs()
     {
-        using var collector = new MockLogsCollector(Output);
+        const string expectedMessage = "SmokeTest app log";
+        using var collector = new MockLogsCollector(Output, matchesLogResponse: logRecord => logRecord.Body?.StringValue == expectedMessage);
         SetExporter(collector);
-        collector.Expect(logRecord => Convert.ToString(logRecord.Body) == "{ \"stringValue\": \"SmokeTest app log\" }");
 
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_INCLUDE_FORMATTED_MESSAGE", "true");
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
-        RunTestApplication(TestSettingsWithDefaultArgs());
 
-        collector.AssertExpectations();
+        await RunTestApplicationUntilAsync(
+            new() { Arguments = "--logs-only" },
+            collector.WaitForLogResponseAsync,
+            $"the collector's response to the log '{expectedMessage}'");
     }
 
 #endif
@@ -155,7 +157,7 @@ public class SmokeTests : TestHelper, IDisposable
 #if NET // The feature is not supported on .NET Framework
     [Fact]
     [Trait("Category", "EndToEnd")]
-    public void LogsResource()
+    public async Task LogsResource()
     {
         using var collector = new MockLogsCollector(Output);
         SetExporter(collector);
@@ -165,7 +167,10 @@ public class SmokeTests : TestHelper, IDisposable
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
 
-        RunTestApplication(TestSettingsWithDefaultArgs());
+        await RunTestApplicationUntilAsync(
+            new() { Arguments = "--logs-only" },
+            collector.WaitForLogResponseAsync,
+            "the collector's response to a log export");
 
         collector.ResourceExpector.AssertExpectations();
     }

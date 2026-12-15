@@ -164,34 +164,56 @@ public abstract class TestHelper
     }
 
 #if NET
-    internal async Task RunTestApplicationUntilProfileReceivedAsync(
+    internal Task RunTestApplicationUntilProfileReceivedAsync(
         MockContinuousProfilerCollector collector,
         Func<ExportLogsServiceRequest, bool> matchesProfile,
         string expectedProfile)
     {
-        using var process = StartTestApplication(new() { RedirectStandardInput = true });
+        return RunTestApplicationUntilAsync(
+            new(),
+            cancellationToken => collector.WaitForProfileAsync(matchesProfile, cancellationToken),
+            expectedProfile,
+            () => $"The collector received {collector.GetAllLogs().Length} profiling batches.");
+    }
+
+    /// <summary>
+    /// Runs an app that waits for stdin to close, and stops it when the supplied condition completes.
+    /// </summary>
+    internal async Task RunTestApplicationUntilAsync(
+        TestSettings testSettings,
+        Func<CancellationToken, Task> waitForCompletion,
+        string expectedCompletion,
+        Func<string>? getTimeoutDetails = null)
+    {
+        using var process = StartTestApplication(testSettings, redirectStandardInput: true);
         Assert.NotNull(process);
-        using var helper = new ProcessHelper(process);
+        using var processOutput = new ProcessHelper(process);
         Output.WriteLine($"ProcessId: {process.Id}");
 
-        using var expectationTimeout = new CancellationTokenSource(TestTimeout.Expectation);
         var processExit = process.WaitForExitAsync();
+        using var timeout = new CancellationTokenSource(TestTimeout.Expectation);
         try
         {
-            var profileReceived = collector.WaitForProfileAsync(matchesProfile, expectationTimeout.Token);
-            var completed = await Task.WhenAny(profileReceived, processExit);
-            Assert.False(process.HasExited, $"The test application exited before receiving {expectedProfile}.");
-            await completed;
+            var completion = waitForCompletion(timeout.Token);
+            var completed = await Task.WhenAny(completion, processExit).WaitAsync(timeout.Token);
+            Assert.True(completed == completion && !process.HasExited, $"The test application exited while waiting for {expectedCompletion}.");
+            await completion;
         }
-        catch (OperationCanceledException) when (expectationTimeout.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            Assert.Fail($"Timed out waiting for {expectedProfile}. The collector received {collector.GetAllLogs().Length} profiling batches.");
+            var message = $"Timed out waiting for {expectedCompletion}.";
+            if (getTimeoutDetails != null)
+            {
+                message += " " + getTimeoutDetails();
+            }
+
+            Assert.Fail(message);
         }
         finally
         {
-            expectationTimeout.Cancel();
             try
             {
+                timeout.Cancel();
                 if (!process.HasExited)
                 {
                     process.StandardInput.Close();
@@ -204,19 +226,20 @@ public abstract class TestHelper
                 if (!process.HasExited)
                 {
                     process.Kill();
-                    await processExit;
+                    await processExit.WaitAsync(TestTimeout.Expectation);
                 }
 
                 Output.WriteLine($"Exit Code: {process.ExitCode}");
-                Output.WriteResult(helper);
+                Output.WriteResult(processOutput);
             }
         }
 
         Assert.Equal(0, process.ExitCode);
     }
+
 #endif
 
-    internal Process? StartTestApplication(TestSettings? testSettings = null)
+    internal Process? StartTestApplication(TestSettings? testSettings = null, bool redirectStandardInput = false)
     {
         // StartTestApplication starts the test application
         // and returns the Process instance for further interaction.
@@ -240,12 +263,12 @@ public abstract class TestHelper
             Output.WriteLine($"DotnetCLI Starting Application: {testApplicationPath}");
             var executable = EnvironmentHelper.GetTestApplicationExecutionSource();
             var args = $"{testApplicationPath} {testSettings.Arguments ?? string.Empty}";
-            return InstrumentedProcessHelper.Start(executable, args, EnvironmentHelper, testSettings.RedirectStandardInput);
+            return InstrumentedProcessHelper.Start(executable, args, EnvironmentHelper, redirectStandardInput);
         }
         else if (startupMode == TestAppStartupMode.Exe)
         {
             Output.WriteLine($"Starting Application: {testApplicationPath}");
-            return InstrumentedProcessHelper.Start(testApplicationPath, testSettings.Arguments, EnvironmentHelper, testSettings.RedirectStandardInput);
+            return InstrumentedProcessHelper.Start(testApplicationPath, testSettings.Arguments, EnvironmentHelper, redirectStandardInput);
         }
         else
         {

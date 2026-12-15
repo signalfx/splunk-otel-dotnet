@@ -36,12 +36,18 @@ internal sealed class MockLogsCollector : IDisposable
     private readonly TestHttpServer _listener;
     private readonly BlockingCollection<LogRecord> _logs = new(100); // bounded to avoid memory leak
     private readonly List<Expectation> _expectations = new();
+    private readonly Func<LogRecord, bool>? _matchesLogResponse;
+
+#if NET
+    private readonly TaskCompletionSource _logResponseSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+#endif
 
     private CollectedExpectation? _collectedExpectation;
 
-    public MockLogsCollector(ITestOutputHelper output, string host = "localhost")
+    public MockLogsCollector(ITestOutputHelper output, string host = "localhost", Func<LogRecord, bool>? matchesLogResponse = null)
     {
         _output = output;
+        _matchesLogResponse = matchesLogResponse;
 
 #if NETFRAMEWORK
         _listener = new(output, HandleHttpRequests, host, "/v1/logs/");
@@ -62,6 +68,10 @@ internal sealed class MockLogsCollector : IDisposable
     public int Port { get => _listener.Port; }
 
     public OtlpResourceExpector ResourceExpector { get; } = new();
+
+#if NET
+    public Task WaitForLogResponseAsync(CancellationToken cancellationToken) => _logResponseSent.Task.WaitAsync(cancellationToken);
+#endif
 
     public void Dispose()
     {
@@ -218,15 +228,21 @@ internal sealed class MockLogsCollector : IDisposable
     private async Task HandleHttpRequests(HttpContext ctx)
     {
         using var bodyStream = await ctx.ReadBodyToMemoryAsync();
-        var metricsMessage = ExportLogsServiceRequest.Parser.ParseFrom(bodyStream);
-        HandleLogsMessage(metricsMessage);
+        var logsMessage = ExportLogsServiceRequest.Parser.ParseFrom(bodyStream);
+        var responseMatches = HandleLogsMessage(logsMessage);
 
         await ctx.GenerateEmptyProtobufResponseAsync<ExportLogsServiceResponse>();
+
+        if (responseMatches && !ctx.RequestAborted.IsCancellationRequested)
+        {
+            _logResponseSent.TrySetResult();
+        }
     }
 #endif
 
-    private void HandleLogsMessage(ExportLogsServiceRequest logsMessage)
+    private bool HandleLogsMessage(ExportLogsServiceRequest logsMessage)
     {
+        var responseMatches = false;
         foreach (var resourceLogs in logsMessage.ResourceLogs ?? Enumerable.Empty<ResourceLogs>())
         {
             ResourceExpector.Collect(resourceLogs.Resource);
@@ -235,9 +251,12 @@ internal sealed class MockLogsCollector : IDisposable
                 foreach (var logRecord in scopeLogs.LogRecords ?? Enumerable.Empty<LogRecord>())
                 {
                     _logs.Add(logRecord);
+                    responseMatches = responseMatches || _matchesLogResponse == null || _matchesLogResponse(logRecord);
                 }
             }
         }
+
+        return responseMatches;
     }
 
     private void WriteOutput(string msg)
