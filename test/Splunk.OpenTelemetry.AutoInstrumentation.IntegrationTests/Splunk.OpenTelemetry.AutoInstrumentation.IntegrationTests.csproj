@@ -5,8 +5,10 @@
     <NoWarn>$(NoWarn);CS8981</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
-    <Reference Include="System.EnterpriseServices" Condition="$(TargetFramework.StartsWith('net4'))" />
+  <ItemGroup Condition="$(TargetFramework.StartsWith('net4'))">
+    <Reference Include="System.EnterpriseServices" />
+    <!-- Testcontainers pulls in an older version through SSH.NET on .NET Framework. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
   
   <ItemGroup>
@@ -17,7 +19,7 @@
     <PackageReference Include="System.Diagnostics.DiagnosticSource" Version="11.0.0" />
     <PackageReference Include="Testcontainers" Version="4.17.0" />
     <PackageReference Include="Verify.Xunit" Version="31.12.5" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' != 'net462'">
