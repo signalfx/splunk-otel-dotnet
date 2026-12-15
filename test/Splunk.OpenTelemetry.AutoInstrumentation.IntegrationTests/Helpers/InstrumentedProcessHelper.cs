@@ -24,7 +24,7 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
 
 public class InstrumentedProcessHelper
 {
-    public static Process? Start(string executable, string? arguments, EnvironmentHelper environmentHelper)
+    public static Process? Start(string executable, string? arguments, EnvironmentHelper environmentHelper, bool redirectStandardInput = false)
     {
         if (environmentHelper == null)
         {
@@ -39,7 +39,7 @@ public class InstrumentedProcessHelper
         startInfo.CreateNoWindow = true;
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
-        startInfo.RedirectStandardInput = false;
+        startInfo.RedirectStandardInput = redirectStandardInput;
         startInfo.StandardOutputEncoding = Encoding.Default;
 
         return Process.Start(startInfo);
