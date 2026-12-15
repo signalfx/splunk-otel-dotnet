@@ -35,19 +35,18 @@ internal sealed class MockLogsCollector : IDisposable
     private readonly ITestOutputHelper _output;
     private readonly TestHttpServer _listener;
     private readonly BlockingCollection<LogRecord> _logs = new(100); // bounded to avoid memory leak
-    private readonly List<Expectation> _expectations = new();
-    private readonly Func<LogRecord, bool>? _matchesLogResponse;
 
 #if NET
     private readonly TaskCompletionSource _logResponseSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task? _logResponseWait;
 #endif
 
+    private (Func<LogRecord, bool> Matches, string Description) _expectedLogResponse = (static _ => true, "a log export");
     private CollectedExpectation? _collectedExpectation;
 
-    public MockLogsCollector(ITestOutputHelper output, string host = "localhost", Func<LogRecord, bool>? matchesLogResponse = null)
+    public MockLogsCollector(ITestOutputHelper output, string host = "localhost")
     {
         _output = output;
-        _matchesLogResponse = matchesLogResponse;
 
 #if NETFRAMEWORK
         _listener = new(output, HandleHttpRequests, host, "/v1/logs/");
@@ -70,7 +69,30 @@ internal sealed class MockLogsCollector : IDisposable
     public OtlpResourceExpector ResourceExpector { get; } = new();
 
 #if NET
-    public Task WaitForLogResponseAsync(CancellationToken cancellationToken) => _logResponseSent.Task.WaitAsync(cancellationToken);
+    public void ExpectLogResponse(Func<LogRecord, bool> predicate, string description)
+    {
+        _expectedLogResponse = (predicate, description);
+    }
+
+    public Task WaitForLogResponseAsync(CancellationToken cancellationToken)
+    {
+        // Keep the result of the timed wait for the assertion after the app stops.
+        _logResponseWait = _logResponseSent.Task.WaitAsync(cancellationToken);
+        return _logResponseWait;
+    }
+
+    public void AssertLogResponse()
+    {
+        if (_logResponseWait == null)
+        {
+            throw new InvalidOperationException("Wait for the log response before asserting it.");
+        }
+
+        if (!_logResponseWait.IsCompletedSuccessfully)
+        {
+            Assert.Fail($"Timed out waiting for the collector's response to {_expectedLogResponse.Description}. {DescribeReceivedLogBodies()}");
+        }
+    }
 #endif
 
     public void Dispose()
@@ -79,13 +101,6 @@ internal sealed class MockLogsCollector : IDisposable
         ResourceExpector.Dispose();
         _logs.Dispose();
         _listener.Dispose();
-    }
-
-    public void Expect(Func<LogRecord, bool> predicate, string? description = null)
-    {
-        description ??= "<no description>";
-
-        _expectations.Add(new Expectation(predicate, description));
     }
 
     public void ExpectCollected(Func<ICollection<LogRecord>, bool> collectedExpectation, string description)
@@ -105,63 +120,6 @@ internal sealed class MockLogsCollector : IDisposable
         if (!_collectedExpectation.Predicate(collected))
         {
             FailCollectedExpectation(_collectedExpectation.Description, collected);
-        }
-    }
-
-    public void AssertExpectations(TimeSpan? timeout = null)
-    {
-        if (_expectations.Count == 0)
-        {
-            throw new InvalidOperationException("Expectations were not set");
-        }
-
-        var missingExpectations = new List<Expectation>(_expectations);
-        var expectationsMet = new List<LogRecord>();
-        var additionalEntries = new List<LogRecord>();
-
-        timeout ??= TestTimeout.Expectation;
-        using var cts = new CancellationTokenSource();
-
-        try
-        {
-            cts.CancelAfter(timeout.Value);
-            foreach (var logRecord in _logs.GetConsumingEnumerable(cts.Token))
-            {
-                bool found = false;
-                for (int i = missingExpectations.Count - 1; i >= 0; i--)
-                {
-                    if (!missingExpectations[i].Predicate(logRecord))
-                    {
-                        continue;
-                    }
-
-                    expectationsMet.Add(logRecord);
-                    missingExpectations.RemoveAt(i);
-                    found = true;
-                    break;
-                }
-
-                if (!found)
-                {
-                    additionalEntries.Add(logRecord);
-                    continue;
-                }
-
-                if (missingExpectations.Count == 0)
-                {
-                    return;
-                }
-            }
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            // CancelAfter called with non-positive value
-            FailExpectations(missingExpectations, expectationsMet, additionalEntries);
-        }
-        catch (OperationCanceledException)
-        {
-            // timeout
-            FailExpectations(missingExpectations, expectationsMet, additionalEntries);
         }
     }
 
@@ -187,35 +145,6 @@ internal sealed class MockLogsCollector : IDisposable
         Assert.Fail(message.ToString());
     }
 
-    private static void FailExpectations(
-        List<Expectation> missingExpectations,
-        List<LogRecord> expectationsMet,
-        List<LogRecord> additionalEntries)
-    {
-        var message = new StringBuilder();
-        message.AppendLine();
-
-        message.AppendLine("Missing expectations:");
-        foreach (var logline in missingExpectations)
-        {
-            message.AppendLine($"  - \"{logline.Description}\"");
-        }
-
-        message.AppendLine("Entries meeting expectations:");
-        foreach (var logline in expectationsMet)
-        {
-            message.AppendLine($"    \"{logline}\"");
-        }
-
-        message.AppendLine("Additional entries:");
-        foreach (var logline in additionalEntries)
-        {
-            message.AppendLine($"  + \"{logline}\"");
-        }
-
-        Assert.Fail(message.ToString());
-    }
-
 #if NETFRAMEWORK
     private void HandleHttpRequests(HttpListenerContext ctx)
     {
@@ -225,6 +154,18 @@ internal sealed class MockLogsCollector : IDisposable
         ctx.GenerateEmptyProtobufResponse<ExportLogsServiceResponse>();
     }
 #else
+    private string DescribeReceivedLogBodies()
+    {
+        var logs = _logs.ToArray();
+        if (logs.Length == 0)
+        {
+            return "The collector received no log records.";
+        }
+
+        var bodies = logs.Select(log => $"  {log.Body?.ToString() ?? "<missing body>"}");
+        return $"Received log bodies{Environment.NewLine}{string.Join(Environment.NewLine, bodies)}";
+    }
+
     private async Task HandleHttpRequests(HttpContext ctx)
     {
         using var bodyStream = await ctx.ReadBodyToMemoryAsync();
@@ -251,7 +192,7 @@ internal sealed class MockLogsCollector : IDisposable
                 foreach (var logRecord in scopeLogs.LogRecords ?? Enumerable.Empty<LogRecord>())
                 {
                     _logs.Add(logRecord);
-                    responseMatches = responseMatches || _matchesLogResponse == null || _matchesLogResponse(logRecord);
+                    responseMatches = responseMatches || _expectedLogResponse.Matches(logRecord);
                 }
             }
         }
@@ -263,19 +204,6 @@ internal sealed class MockLogsCollector : IDisposable
     {
         const string name = nameof(MockLogsCollector);
         _output.WriteLine($"[{name}]: {msg}");
-    }
-
-    private class Expectation
-    {
-        public Expectation(Func<LogRecord, bool> predicate, string? description)
-        {
-            Predicate = predicate;
-            Description = description;
-        }
-
-        public Func<LogRecord, bool> Predicate { get; }
-
-        public string? Description { get; }
     }
 
     private class CollectedExpectation

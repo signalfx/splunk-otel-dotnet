@@ -109,8 +109,9 @@ public class SmokeTests : TestHelper, IDisposable
     public async Task SubmitLogs()
     {
         const string expectedMessage = "SmokeTest app log";
-        using var collector = new MockLogsCollector(Output, matchesLogResponse: logRecord => logRecord.Body?.StringValue == expectedMessage);
+        using var collector = new MockLogsCollector(Output);
         SetExporter(collector);
+        collector.ExpectLogResponse(logRecord => logRecord.Body?.StringValue == expectedMessage, $"the log '{expectedMessage}'");
 
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_INCLUDE_FORMATTED_MESSAGE", "true");
         EnableBytecodeInstrumentation();
@@ -118,8 +119,9 @@ public class SmokeTests : TestHelper, IDisposable
 
         await RunTestApplicationUntilAsync(
             new() { Arguments = "--logs-only" },
-            collector.WaitForLogResponseAsync,
-            $"the collector's response to the log '{expectedMessage}'");
+            collector.WaitForLogResponseAsync);
+
+        collector.AssertLogResponse();
     }
 
 #endif
@@ -169,9 +171,9 @@ public class SmokeTests : TestHelper, IDisposable
 
         await RunTestApplicationUntilAsync(
             new() { Arguments = "--logs-only" },
-            collector.WaitForLogResponseAsync,
-            "the collector's response to a log export");
+            collector.WaitForLogResponseAsync);
 
+        collector.AssertLogResponse();
         collector.ResourceExpector.AssertExpectations();
     }
 

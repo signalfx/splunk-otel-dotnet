@@ -164,26 +164,28 @@ public abstract class TestHelper
     }
 
 #if NET
-    internal Task RunTestApplicationUntilProfileReceivedAsync(
+    internal async Task RunTestApplicationUntilProfileReceivedAsync(
         MockContinuousProfilerCollector collector,
         Func<ExportLogsServiceRequest, bool> matchesProfile,
         string expectedProfile)
     {
-        return RunTestApplicationUntilAsync(
+        var profileReceived = await RunTestApplicationUntilAsync(
             new(),
-            cancellationToken => collector.WaitForProfileAsync(matchesProfile, cancellationToken),
-            expectedProfile,
-            () => $"The collector received {collector.GetAllLogs().Length} profiling batches.");
+            cancellationToken => collector.WaitForProfileAsync(matchesProfile, cancellationToken));
+        if (!profileReceived)
+        {
+            Assert.Fail($"Timed out waiting for {expectedProfile}. The collector received {collector.GetAllLogs().Length} profiling batches.");
+        }
     }
 
     /// <summary>
     /// Runs an app that waits for stdin to close, and stops it when the supplied condition completes.
+    /// The supplied wait must observe its cancellation token to respect the test deadline.
     /// </summary>
-    internal async Task RunTestApplicationUntilAsync(
+    /// <returns>Whether the condition completed before the timeout.</returns>
+    internal async Task<bool> RunTestApplicationUntilAsync(
         TestSettings testSettings,
-        Func<CancellationToken, Task> waitForCompletion,
-        string expectedCompletion,
-        Func<string>? getTimeoutDetails = null)
+        Func<CancellationToken, Task> waitForCompletion)
     {
         using var process = StartTestApplication(testSettings, redirectStandardInput: true);
         Assert.NotNull(process);
@@ -195,19 +197,13 @@ public abstract class TestHelper
         try
         {
             var completion = waitForCompletion(timeout.Token);
-            var completed = await Task.WhenAny(completion, processExit).WaitAsync(timeout.Token);
-            Assert.True(completed == completion && !process.HasExited, $"The test application exited while waiting for {expectedCompletion}.");
+            var completed = await Task.WhenAny(completion, processExit);
+            Assert.True(completed == completion && !process.HasExited, "The test application exited before the expected telemetry was received.");
             await completion;
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            var message = $"Timed out waiting for {expectedCompletion}.";
-            if (getTimeoutDetails != null)
-            {
-                message += " " + getTimeoutDetails();
-            }
-
-            Assert.Fail(message);
+            return false;
         }
         finally
         {
@@ -235,6 +231,7 @@ public abstract class TestHelper
         }
 
         Assert.Equal(0, process.ExitCode);
+        return true;
     }
 
 #endif
