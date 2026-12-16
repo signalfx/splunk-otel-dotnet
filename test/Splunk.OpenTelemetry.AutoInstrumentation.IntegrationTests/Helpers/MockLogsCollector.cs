@@ -29,6 +29,7 @@ using Xunit.Abstractions;
 
 #if NET
 using Microsoft.AspNetCore.Http;
+using OpenTelemetry.Proto.Resource.V1;
 #endif
 
 namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
@@ -41,9 +42,10 @@ internal sealed class MockLogsCollector : IDisposable
 
 #if NET
     // _logs retains received records for timeout diagnostics. The assertion reads this channel
-    // to match records after their HTTP response completes. Handlers add each record to _logs
-    // first, and the smoke tests retain those entries, so the capacity of _logs bounds this queue.
-    private readonly Channel<LogRecord> _completedLogs = Channel.CreateUnbounded<LogRecord>();
+    // to match records with their resources after the HTTP response completes. Handlers add each
+    // record to _logs first, and the smoke tests retain those entries, so _logs bounds this queue.
+    private readonly Channel<(LogRecord Record, Resource? Resource)> _completedLogs =
+        Channel.CreateUnbounded<(LogRecord, Resource?)>();
 #endif
 
     private CollectedExpectation? _collectedExpectation;
@@ -82,9 +84,11 @@ internal sealed class MockLogsCollector : IDisposable
         {
             while (true)
             {
-                var logRecord = await _completedLogs.Reader.ReadAsync(cancellationToken);
+                var (logRecord, resource) = await _completedLogs.Reader.ReadAsync(cancellationToken);
                 if (matchesLog(logRecord))
                 {
+                    Assert.NotNull(resource);
+                    ResourceExpector.Collect(resource);
                     return;
                 }
             }
@@ -180,11 +184,16 @@ internal sealed class MockLogsCollector : IDisposable
 
         await ctx.GenerateEmptyProtobufResponseAsync<ExportLogsServiceResponse>();
 
-        if (!ctx.RequestAborted.IsCancellationRequested)
+        if (ctx.RequestAborted.IsCancellationRequested)
         {
-            foreach (var logRecord in logsMessage.ResourceLogs.SelectMany(GetLogRecords))
+            return;
+        }
+
+        foreach (var resourceLogs in logsMessage.ResourceLogs)
+        {
+            foreach (var logRecord in GetLogRecords(resourceLogs))
             {
-                _completedLogs.Writer.TryWrite(logRecord);
+                _completedLogs.Writer.TryWrite((logRecord, resourceLogs.Resource));
             }
         }
     }
@@ -194,7 +203,9 @@ internal sealed class MockLogsCollector : IDisposable
     {
         foreach (var resourceLogs in logsMessage.ResourceLogs)
         {
+#if NETFRAMEWORK
             ResourceExpector.Collect(resourceLogs.Resource);
+#endif
             foreach (var logRecord in GetLogRecords(resourceLogs))
             {
                 _logs.Add(logRecord);

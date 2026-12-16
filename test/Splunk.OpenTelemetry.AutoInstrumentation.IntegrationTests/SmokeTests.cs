@@ -40,6 +40,7 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests;
 public class SmokeTests : TestHelper, IDisposable
 {
     private const string ServiceName = "TestApplication.Smoke";
+    private const string ExpectedLogMessage = "SmokeTest app log";
     private const string ExpectedYamlConfigContentType = "application/yaml; vendor=splunk; v=1.0.0";
     private const string ExpectedEnvVarConfigContentType = "text/plain; format=properties; vendor=splunk; v=1.0.0";
     private readonly Lazy<TestHttpServer> _testServer;
@@ -108,7 +109,6 @@ public class SmokeTests : TestHelper, IDisposable
     [Trait("Category", "EndToEnd")]
     public async Task SubmitLogs()
     {
-        const string expectedMessage = "SmokeTest app log";
         using var collector = new MockLogsCollector(Output);
         SetExporter(collector);
 
@@ -119,8 +119,8 @@ public class SmokeTests : TestHelper, IDisposable
         await RunTestApplicationUntilAsync(
             new() { Arguments = "--logs-only" },
             cancellationToken => collector.AssertLogResponseAsync(
-                logRecord => logRecord.Body?.StringValue == expectedMessage,
-                $"the log '{expectedMessage}'",
+                logRecord => logRecord.Body?.StringValue == ExpectedLogMessage,
+                $"the log '{ExpectedLogMessage}'",
                 cancellationToken));
     }
 
@@ -172,8 +172,8 @@ public class SmokeTests : TestHelper, IDisposable
         await RunTestApplicationUntilAsync(
             new() { Arguments = "--logs-only" },
             cancellationToken => collector.AssertLogResponseAsync(
-                static _ => true,
-                "a log export",
+                logRecord => logRecord.Body?.StringValue == ExpectedLogMessage,
+                $"the log '{ExpectedLogMessage}'",
                 cancellationToken));
 
         collector.ResourceExpector.AssertExpectations();
