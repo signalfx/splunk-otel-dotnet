@@ -38,7 +38,6 @@ internal sealed class MockLogsCollector : IDisposable
 
 #if NET
     private readonly TaskCompletionSource _logResponseSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private Task? _logResponseWait;
 #endif
 
     private (Func<LogRecord, bool> Matches, string Description) _expectedLogResponse = (static _ => true, "a log export");
@@ -74,21 +73,13 @@ internal sealed class MockLogsCollector : IDisposable
         _expectedLogResponse = (predicate, description);
     }
 
-    public Task WaitForLogResponseAsync(CancellationToken cancellationToken)
+    public async Task AssertLogResponseAsync(CancellationToken cancellationToken)
     {
-        // Keep the result of the timed wait for the assertion after the app stops.
-        _logResponseWait = _logResponseSent.Task.WaitAsync(cancellationToken);
-        return _logResponseWait;
-    }
-
-    public void AssertLogResponse()
-    {
-        if (_logResponseWait == null)
+        try
         {
-            throw new InvalidOperationException("Wait for the log response before asserting it.");
+            await _logResponseSent.Task.WaitAsync(cancellationToken);
         }
-
-        if (!_logResponseWait.IsCompletedSuccessfully)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             Assert.Fail($"Timed out waiting for the collector's response to {_expectedLogResponse.Description}. {DescribeReceivedLogBodies()}");
         }

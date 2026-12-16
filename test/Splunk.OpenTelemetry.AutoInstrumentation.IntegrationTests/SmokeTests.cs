@@ -119,9 +119,7 @@ public class SmokeTests : TestHelper, IDisposable
 
         await RunTestApplicationUntilAsync(
             new() { Arguments = "--logs-only" },
-            collector.WaitForLogResponseAsync);
-
-        collector.AssertLogResponse();
+            collector.AssertLogResponseAsync);
     }
 
 #endif
@@ -171,9 +169,8 @@ public class SmokeTests : TestHelper, IDisposable
 
         await RunTestApplicationUntilAsync(
             new() { Arguments = "--logs-only" },
-            collector.WaitForLogResponseAsync);
+            collector.AssertLogResponseAsync);
 
-        collector.AssertLogResponse();
         collector.ResourceExpector.AssertExpectations();
     }
 

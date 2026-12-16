@@ -19,9 +19,6 @@
 
 using System.Diagnostics;
 using System.Reflection;
-#if NET
-using OpenTelemetry.Proto.Collector.Logs.V1;
-#endif
 using Xunit.Abstractions;
 
 namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
@@ -164,26 +161,11 @@ public abstract class TestHelper
     }
 
 #if NET
-    internal async Task RunTestApplicationUntilProfileReceivedAsync(
-        MockContinuousProfilerCollector collector,
-        Func<ExportLogsServiceRequest, bool> matchesProfile,
-        string expectedProfile)
-    {
-        var profileReceived = await RunTestApplicationUntilAsync(
-            new(),
-            cancellationToken => collector.WaitForProfileAsync(matchesProfile, cancellationToken));
-        if (!profileReceived)
-        {
-            Assert.Fail($"Timed out waiting for {expectedProfile}. The collector received {collector.GetAllLogs().Length} profiling batches.");
-        }
-    }
-
     /// <summary>
     /// Runs an app that waits for stdin to close, and stops it when the supplied condition completes.
     /// The supplied wait must observe its cancellation token to respect the test deadline.
     /// </summary>
-    /// <returns>Whether the condition completed before the timeout.</returns>
-    internal async Task<bool> RunTestApplicationUntilAsync(
+    internal async Task RunTestApplicationUntilAsync(
         TestSettings testSettings,
         Func<CancellationToken, Task> waitForCompletion)
     {
@@ -198,12 +180,14 @@ public abstract class TestHelper
         {
             var completion = waitForCompletion(timeout.Token);
             var completed = await Task.WhenAny(completion, processExit);
-            Assert.True(completed == completion && !process.HasExited, "The test application exited before the expected telemetry was received.");
+            if (completed != completion || process.HasExited)
+            {
+                timeout.Cancel();
+                await completion.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Assert.Fail("The test application exited before the expected telemetry was received.");
+            }
+
             await completion;
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-        {
-            return false;
         }
         finally
         {
@@ -231,7 +215,6 @@ public abstract class TestHelper
         }
 
         Assert.Equal(0, process.ExitCode);
-        return true;
     }
 
 #endif
