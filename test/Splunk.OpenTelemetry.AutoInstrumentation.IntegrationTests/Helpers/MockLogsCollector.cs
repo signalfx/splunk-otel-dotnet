@@ -20,6 +20,9 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+#if NET
+using System.Threading.Channels;
+#endif
 using OpenTelemetry.Proto.Collector.Logs.V1;
 using OpenTelemetry.Proto.Logs.V1;
 using Xunit.Abstractions;
@@ -37,10 +40,12 @@ internal sealed class MockLogsCollector : IDisposable
     private readonly BlockingCollection<LogRecord> _logs = new(100); // bounded to avoid memory leak
 
 #if NET
-    private readonly TaskCompletionSource _logResponseSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // _logs retains received records for timeout diagnostics. The assertion reads this channel
+    // to match records after their HTTP response completes. Handlers add each record to _logs
+    // first, and the smoke tests retain those entries, so the capacity of _logs bounds this queue.
+    private readonly Channel<LogRecord> _completedLogs = Channel.CreateUnbounded<LogRecord>();
 #endif
 
-    private (Func<LogRecord, bool> Matches, string Description) _expectedLogResponse = (static _ => true, "a log export");
     private CollectedExpectation? _collectedExpectation;
 
     public MockLogsCollector(ITestOutputHelper output, string host = "localhost")
@@ -68,20 +73,25 @@ internal sealed class MockLogsCollector : IDisposable
     public OtlpResourceExpector ResourceExpector { get; } = new();
 
 #if NET
-    public void ExpectLogResponse(Func<LogRecord, bool> predicate, string description)
-    {
-        _expectedLogResponse = (predicate, description);
-    }
-
-    public async Task AssertLogResponseAsync(CancellationToken cancellationToken)
+    public async Task AssertLogResponseAsync(
+        Func<LogRecord, bool> matchesLog,
+        string expectedLog,
+        CancellationToken cancellationToken)
     {
         try
         {
-            await _logResponseSent.Task.WaitAsync(cancellationToken);
+            while (true)
+            {
+                var logRecord = await _completedLogs.Reader.ReadAsync(cancellationToken);
+                if (matchesLog(logRecord))
+                {
+                    return;
+                }
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            Assert.Fail($"Timed out waiting for the collector's response to {_expectedLogResponse.Description}. {DescribeReceivedLogBodies()}");
+            Assert.Fail($"Timed out waiting for the collector's response to {expectedLog}. {DescribeReceivedLogBodies()}");
         }
     }
 #endif
@@ -136,6 +146,11 @@ internal sealed class MockLogsCollector : IDisposable
         Assert.Fail(message.ToString());
     }
 
+    private static IEnumerable<LogRecord> GetLogRecords(ResourceLogs resourceLogs)
+    {
+        return resourceLogs.ScopeLogs.SelectMany(scope => scope.LogRecords);
+    }
+
 #if NETFRAMEWORK
     private void HandleHttpRequests(HttpListenerContext ctx)
     {
@@ -161,34 +176,30 @@ internal sealed class MockLogsCollector : IDisposable
     {
         using var bodyStream = await ctx.ReadBodyToMemoryAsync();
         var logsMessage = ExportLogsServiceRequest.Parser.ParseFrom(bodyStream);
-        var responseMatches = HandleLogsMessage(logsMessage);
+        HandleLogsMessage(logsMessage);
 
         await ctx.GenerateEmptyProtobufResponseAsync<ExportLogsServiceResponse>();
 
-        if (responseMatches && !ctx.RequestAborted.IsCancellationRequested)
+        if (!ctx.RequestAborted.IsCancellationRequested)
         {
-            _logResponseSent.TrySetResult();
+            foreach (var logRecord in logsMessage.ResourceLogs.SelectMany(GetLogRecords))
+            {
+                _completedLogs.Writer.TryWrite(logRecord);
+            }
         }
     }
 #endif
 
-    private bool HandleLogsMessage(ExportLogsServiceRequest logsMessage)
+    private void HandleLogsMessage(ExportLogsServiceRequest logsMessage)
     {
-        var responseMatches = false;
-        foreach (var resourceLogs in logsMessage.ResourceLogs ?? Enumerable.Empty<ResourceLogs>())
+        foreach (var resourceLogs in logsMessage.ResourceLogs)
         {
             ResourceExpector.Collect(resourceLogs.Resource);
-            foreach (var scopeLogs in resourceLogs.ScopeLogs ?? Enumerable.Empty<ScopeLogs>())
+            foreach (var logRecord in GetLogRecords(resourceLogs))
             {
-                foreach (var logRecord in scopeLogs.LogRecords ?? Enumerable.Empty<LogRecord>())
-                {
-                    _logs.Add(logRecord);
-                    responseMatches = responseMatches || _expectedLogResponse.Matches(logRecord);
-                }
+                _logs.Add(logRecord);
             }
         }
-
-        return responseMatches;
     }
 
     private void WriteOutput(string msg)
