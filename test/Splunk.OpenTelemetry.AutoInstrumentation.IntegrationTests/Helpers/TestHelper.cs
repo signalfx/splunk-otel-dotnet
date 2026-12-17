@@ -19,9 +19,6 @@
 
 using System.Diagnostics;
 using System.Reflection;
-#if NET
-using OpenTelemetry.Proto.Collector.Logs.V1;
-#endif
 using Xunit.Abstractions;
 
 namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
@@ -164,34 +161,39 @@ public abstract class TestHelper
     }
 
 #if NET
-    internal async Task RunTestApplicationUntilProfileReceivedAsync(
-        MockContinuousProfilerCollector collector,
-        Func<ExportLogsServiceRequest, bool> matchesProfile,
-        string expectedProfile)
+    /// <summary>
+    /// Runs an app that waits for stdin to close, and stops it when the supplied condition completes.
+    /// The supplied wait must observe its cancellation token to respect the test deadline.
+    /// </summary>
+    internal async Task RunTestApplicationUntilAsync(
+        TestSettings testSettings,
+        Func<CancellationToken, Task> waitForCompletion)
     {
-        using var process = StartTestApplication(new() { RedirectStandardInput = true });
+        using var process = StartTestApplication(testSettings, redirectStandardInput: true);
         Assert.NotNull(process);
-        using var helper = new ProcessHelper(process);
+        using var processOutput = new ProcessHelper(process);
         Output.WriteLine($"ProcessId: {process.Id}");
 
-        using var expectationTimeout = new CancellationTokenSource(TestTimeout.Expectation);
         var processExit = process.WaitForExitAsync();
+        using var timeout = new CancellationTokenSource(TestTimeout.Expectation);
         try
         {
-            var profileReceived = collector.WaitForProfileAsync(matchesProfile, expectationTimeout.Token);
-            var completed = await Task.WhenAny(profileReceived, processExit);
-            Assert.False(process.HasExited, $"The test application exited before receiving {expectedProfile}.");
-            await completed;
-        }
-        catch (OperationCanceledException) when (expectationTimeout.IsCancellationRequested)
-        {
-            Assert.Fail($"Timed out waiting for {expectedProfile}. The collector received {collector.GetAllLogs().Length} profiling batches.");
+            var completion = waitForCompletion(timeout.Token);
+            var completed = await Task.WhenAny(completion, processExit);
+            if (completed != completion || process.HasExited)
+            {
+                timeout.Cancel();
+                await completion.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                Assert.Fail("The test application exited before the expected telemetry was received.");
+            }
+
+            await completion;
         }
         finally
         {
-            expectationTimeout.Cancel();
             try
             {
+                timeout.Cancel();
                 if (!process.HasExited)
                 {
                     process.StandardInput.Close();
@@ -204,19 +206,20 @@ public abstract class TestHelper
                 if (!process.HasExited)
                 {
                     process.Kill();
-                    await processExit;
+                    await processExit.WaitAsync(TestTimeout.Expectation);
                 }
 
                 Output.WriteLine($"Exit Code: {process.ExitCode}");
-                Output.WriteResult(helper);
+                Output.WriteResult(processOutput);
             }
         }
 
         Assert.Equal(0, process.ExitCode);
     }
+
 #endif
 
-    internal Process? StartTestApplication(TestSettings? testSettings = null)
+    internal Process? StartTestApplication(TestSettings? testSettings = null, bool redirectStandardInput = false)
     {
         // StartTestApplication starts the test application
         // and returns the Process instance for further interaction.
@@ -240,12 +243,12 @@ public abstract class TestHelper
             Output.WriteLine($"DotnetCLI Starting Application: {testApplicationPath}");
             var executable = EnvironmentHelper.GetTestApplicationExecutionSource();
             var args = $"{testApplicationPath} {testSettings.Arguments ?? string.Empty}";
-            return InstrumentedProcessHelper.Start(executable, args, EnvironmentHelper, testSettings.RedirectStandardInput);
+            return InstrumentedProcessHelper.Start(executable, args, EnvironmentHelper, redirectStandardInput);
         }
         else if (startupMode == TestAppStartupMode.Exe)
         {
             Output.WriteLine($"Starting Application: {testApplicationPath}");
-            return InstrumentedProcessHelper.Start(testApplicationPath, testSettings.Arguments, EnvironmentHelper, testSettings.RedirectStandardInput);
+            return InstrumentedProcessHelper.Start(testApplicationPath, testSettings.Arguments, EnvironmentHelper, redirectStandardInput);
         }
         else
         {

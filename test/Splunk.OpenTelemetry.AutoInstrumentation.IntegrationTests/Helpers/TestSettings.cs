@@ -28,6 +28,4 @@ public class TestSettings
     public string Framework { get; set; } = string.Empty;
 
     public TestAppStartupMode StartupMode { get; set; }
-
-    public bool RedirectStandardInput { get; set; }
 }

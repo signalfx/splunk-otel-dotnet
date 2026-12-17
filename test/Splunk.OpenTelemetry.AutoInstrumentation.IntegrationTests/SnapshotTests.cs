@@ -51,11 +51,13 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests
             using var logsCollector = new MockContinuousProfilerCollector(Output);
             SetExporter(logsCollector);
             var expectedStackTrace = string.Join("\n", CreateExpectedStackTrace());
-            await RunTestApplicationUntilProfileReceivedAsync(
-                logsCollector,
-                request => ProfilerTestHelpers.GetProfilesWithAttribute(request, "profiling.instrumentation.source", "snapshot")
-                    .Any(profile => ProfilerTestHelpers.GetContainsStackTraceCount(profile, expectedStackTrace) > 0),
-                "a snapshot profile containing the expected stack trace");
+            await RunTestApplicationUntilAsync(
+                new(),
+                cancellationToken => logsCollector.AssertProfileReceivedAsync(
+                    request => ProfilerTestHelpers.GetProfilesWithAttribute(request, "profiling.instrumentation.source", "snapshot")
+                        .Any(profile => ProfilerTestHelpers.GetContainsStackTraceCount(profile, expectedStackTrace) > 0),
+                    "a snapshot profile containing the expected stack trace",
+                    cancellationToken));
             var logsData = logsCollector.GetAllLogs();
 
             Assert.True(logsData.Length > 0);
