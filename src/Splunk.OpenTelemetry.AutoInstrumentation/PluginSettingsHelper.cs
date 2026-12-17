@@ -34,27 +34,29 @@ internal static class PluginSettingsHelper
         return string.IsNullOrEmpty(fileName) ? Constants.DefaultFileBasedConfigFileName : fileName!;
     }
 
-    public static uint GetFinalContinuousSamplingInterval(long callStackInterval)
-    {
-        return IsValidContinuousSamplingInterval(callStackInterval)
-            ? (uint)callStackInterval
-            : Constants.DefaultSamplingInterval;
-    }
-
     public static uint GetFinalContinuousSamplingInterval(
         long callStackInterval,
         bool snapshotsEnabled,
         uint snapshotsSamplingInterval,
         bool logAdjustment = true)
     {
-        var interval = GetFinalContinuousSamplingInterval(callStackInterval);
+        if (!IsValidContinuousSamplingInterval(callStackInterval))
+        {
+            Log.Warning($"Invalid CPU profiler sampling interval of {callStackInterval}ms. The supported range is {Constants.MinCpuSamplingIntervalMs}ms to {uint.MaxValue}ms. Using the default of {Constants.DefaultSamplingInterval}ms.");
+            callStackInterval = Constants.DefaultSamplingInterval;
+        }
+
+        var interval = (uint)callStackInterval;
         if (!snapshotsEnabled)
         {
             return interval;
         }
 
         var snapshotInterval = GetFinalSnapshotSamplingInterval(snapshotsSamplingInterval);
-        var finalContinuousSamplingInterval = snapshotInterval * Math.Max(2u, interval / snapshotInterval);
+        // Round the minimum up to a whole number of snapshot intervals.
+        var minSnapshotIntervals = (Constants.MinCpuSamplingIntervalMs + snapshotInterval - 1) / snapshotInterval;
+        var snapshotIntervals = Math.Max(interval / snapshotInterval, Math.Max(2u, minSnapshotIntervals));
+        var finalContinuousSamplingInterval = snapshotIntervals * snapshotInterval;
 
         if (logAdjustment && finalContinuousSamplingInterval != interval)
         {
@@ -75,7 +77,7 @@ internal static class PluginSettingsHelper
 
     public static bool IsValidContinuousSamplingInterval(long callStackInterval)
     {
-        return callStackInterval is > 0 and <= uint.MaxValue;
+        return callStackInterval is >= Constants.MinCpuSamplingIntervalMs and <= uint.MaxValue;
     }
 
 #if NET

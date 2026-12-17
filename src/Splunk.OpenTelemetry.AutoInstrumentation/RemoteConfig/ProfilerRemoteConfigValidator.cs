@@ -28,7 +28,7 @@ internal static class ProfilerRemoteConfigValidator
             var cpuInterval = cpuProfiler.SamplingInterval;
             if (!PluginSettingsHelper.IsValidContinuousSamplingInterval(cpuInterval))
             {
-                return $"always_on.cpu_profiler.sampling_interval must be between 1 and {uint.MaxValue}.";
+                return $"always_on.cpu_profiler.sampling_interval must be between {Constants.MinCpuSamplingIntervalMs} and {uint.MaxValue} ms.";
             }
 
             if (profiling?.Callgraphs != null)

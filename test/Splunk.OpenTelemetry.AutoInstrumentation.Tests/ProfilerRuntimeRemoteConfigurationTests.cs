@@ -33,7 +33,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         bool remoteConfigurationEnabled,
         uint expectedSamplingInterval)
     {
-        ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot
+        var settings = new PluginSettings(new YamlRoot
         {
             OpampDevelopment = new OpampDevelopment
             {
@@ -42,8 +42,10 @@ public class ProfilerRuntimeRemoteConfigurationTests
                     RemoteConfig = remoteConfigurationEnabled ? new object() : null
                 }
             }
-        }));
+        });
+        ProfilerRuntimeConfiguration.Initialize(settings);
 
+        Assert.Equal((uint)Constants.DefaultSamplingInterval, settings.CpuProfilerCallStackInterval);
         Assert.False(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
         Assert.Equal(expectedSamplingInterval, ProfilerRuntimeConfiguration.StartupCpuProfilerCallStackInterval);
         Assert.Equal((uint)Constants.DefaultSnapshotSamplingIntervalMs, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
@@ -96,7 +98,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
     }
 
     [Theory]
-    [InlineData(false, 80u)]
+    [InlineData(false, 1000u)]
     [InlineData(true, 1200u)]
     public void Apply_UsesRemoteSamplingInterval(bool initiallyEnabled, uint cpuSamplingInterval)
     {
@@ -411,9 +413,10 @@ public class ProfilerRuntimeRemoteConfigurationTests
     }
 
     [Theory]
-    [InlineData(0u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval")]
+    [InlineData(0u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
+    [InlineData(999u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
+    [InlineData(1000u, 100u, 0.75, "The aligned interval for 1000 ms is 1040 ms.", "80")]
     [InlineData(1234u, 100u, 0.75, "The aligned interval for 1234 ms is 1200 ms.")]
-    [InlineData(40u, 100u, 0.75, "The aligned interval for 40 ms is 80 ms.")]
 #if NET
     [InlineData(1200u, 0u, 0.75, "always_on.memory_profiler.max_memory_samples")]
     [InlineData(1200u, 201u, 0.75, "always_on.memory_profiler.max_memory_samples")]
@@ -424,9 +427,13 @@ public class ProfilerRuntimeRemoteConfigurationTests
         uint cpuInterval,
         uint maxMemorySamples,
         double probability,
-        string expectedError)
+        string expectedError,
+        string startupSnapshotsSamplingInterval = "40")
     {
-        ProfilerRuntimeConfiguration.Initialize(CreateSettings());
+        ProfilerRuntimeConfiguration.Initialize(CreateSettings(new NameValueCollection
+        {
+            [ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs] = startupSnapshotsSamplingInterval
+        }));
         var previous = ProfilerRuntimeConfiguration.Current;
         var configuration = CreateConfiguration(new ProfilerConfiguration
         {

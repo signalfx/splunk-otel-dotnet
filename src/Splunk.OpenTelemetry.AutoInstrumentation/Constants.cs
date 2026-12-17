@@ -28,6 +28,7 @@ internal static class Constants
 
     // Cpu Profiler
     public const int DefaultSamplingInterval = 10000;
+    public const int MinCpuSamplingIntervalMs = 1000;
 
     // Memory Profiler
     public const int DefaultMaxMemorySamples = 200;

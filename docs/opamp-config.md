@@ -135,7 +135,7 @@ Supported at runtime:
 
 - `always_on.cpu_profiler`: enable or disable CPU profiling.
 - `always_on.cpu_profiler.sampling_interval`: change the CPU sampling interval in
-  milliseconds. Specify an integer from `1` to `4294967295`. If omitted, the
+  milliseconds. Specify an integer from `1000` to `4294967295`. If omitted, the
   default is `10000` ms.
 - `always_on.memory_profiler`: enable or disable memory profiling on .NET.
   .NET Framework ignores this section after YAML parsing.
@@ -157,7 +157,7 @@ When a remote payload enables both CPU profiling and Callgraphs, the CPU
 sampling interval must be a multiple of the startup Callgraph sampling interval
 and at least twice as long. An incompatible interval causes the entire payload
 to be rejected. The error includes the aligned interval computed as
-`snapshot * max(2, floor(cpu / snapshot))`.
+`snapshot * max(2, ceil(1000 / snapshot), floor(cpu / snapshot))`.
 
 Each remote payload replaces CPU, memory, and Callgraph profiling settings. An
 omitted profiler section disables that profiler. If a profiler section is present
