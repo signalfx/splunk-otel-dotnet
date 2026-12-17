@@ -66,15 +66,6 @@ internal static class PluginSettingsHelper
         return finalContinuousSamplingInterval;
     }
 
-    public static uint GetFinalContinuousSamplingInterval(PluginSettings settings)
-    {
-        var snapshotsSamplingInterval = GetFinalSnapshotSamplingInterval(settings.SnapshotsSamplingInterval);
-        return GetFinalContinuousSamplingInterval(
-            settings.CpuProfilerCallStackInterval,
-            settings.SnapshotsEnabled,
-            snapshotsSamplingInterval);
-    }
-
     public static bool IsValidContinuousSamplingInterval(long callStackInterval)
     {
         return callStackInterval is >= Constants.MinCpuSamplingIntervalMs and <= uint.MaxValue;
