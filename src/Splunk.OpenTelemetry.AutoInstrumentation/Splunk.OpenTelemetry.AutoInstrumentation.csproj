@@ -63,7 +63,7 @@
       <PrivateAssets>none</PrivateAssets> <!-- Ensures that content and build transitive dependencies are properly delivered -->
     </PackageReference>
     <!-- Pin the patched version used transitively by OpenTelemetry.Resources.Azure on .NET Framework. -->
-    <PackageReference Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)' == 'net462'" />
+    <PackageReference Include="System.Text.Json" Version="11.0.1" Condition="'$(TargetFramework)' == 'net462'" />
     <None Include="splunk-logo-256x256.png" Pack="true" PackagePath="images" />
     <None Include="nuget-readme.md" Pack="true" PackagePath="\docs\readme.md" />
   </ItemGroup>
