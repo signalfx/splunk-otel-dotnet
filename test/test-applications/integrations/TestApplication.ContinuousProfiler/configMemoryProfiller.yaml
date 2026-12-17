@@ -32,5 +32,6 @@ distribution:
         schedule_delay: 1000
         otlp_log_http:
           endpoint: ${SPLUNK_PROFILER_LOGS_ENDPOINT}
+          export_timeout: 10000
       always_on:
         memory_profiler:
