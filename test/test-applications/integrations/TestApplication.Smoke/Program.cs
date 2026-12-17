@@ -69,15 +69,18 @@ public class Program
             return;
         }
 
-        if (args.Length != 2)
+        if (args.Length != 1 || args[0] != "--logs-only")
         {
-            throw new InvalidOperationException("Missing arguments. Provide server port with --test-server-port <test-server-port>.");
+            if (args.Length != 2)
+            {
+                throw new InvalidOperationException("Missing arguments. Provide server port with --test-server-port <test-server-port>.");
+            }
+
+            var testServerPort = int.Parse(args[1], CultureInfo.InvariantCulture);
+            EmitTraces(testServerPort);
+            EmitMetrics();
         }
 
-        var testServerPort = int.Parse(args[1], CultureInfo.InvariantCulture);
-
-        EmitTraces(testServerPort);
-        EmitMetrics();
         EmitLogs(logger);
 
         WaitIfLongRunning();

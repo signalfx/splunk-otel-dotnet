@@ -64,7 +64,7 @@ Note: .NET Framework apps can read settings also from `Web.config` and `App.conf
   Set `SPLUNK_REALM` to a realm such as `us0` to select the
   [direct ingest endpoints](https://dev.splunk.com/observability/docs/realms_in_endpoints/).
   `OTEL_EXPORTER_OTLP_ENDPOINT` takes precedence for routing.
-  A realm other than `none` disables the `ILogger`, `log4net`, and `NLog`
+  A non-empty realm other than `none` disables the `ILogger`, `log4net`, and `NLog`
   bridges and CPU, memory, and Callgraph profiling. This also disables OpAMP
   remote profiling. The restriction applies with any OTLP endpoint.
   The distribution logs a warning on startup.

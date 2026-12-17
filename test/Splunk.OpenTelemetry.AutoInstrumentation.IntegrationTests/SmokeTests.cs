@@ -169,9 +169,8 @@ public class SmokeTests : TestHelper, IDisposable
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_INCLUDE_FORMATTED_MESSAGE", "true");
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
-        RunTestApplication(TestSettingsWithDefaultArgs());
 
-        collector.AssertExpectations();
+        RunTestApplicationWhile(() => collector.AssertExpectations(), new TestSettings { Arguments = "--logs-only" });
     }
 
 #endif
@@ -219,9 +218,7 @@ public class SmokeTests : TestHelper, IDisposable
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
 
-        RunTestApplication(TestSettingsWithDefaultArgs());
-
-        collector.ResourceExpector.AssertExpectations();
+        RunTestApplicationWhile(() => collector.ResourceExpector.AssertExpectations(), new TestSettings { Arguments = "--logs-only" });
     }
 
 #endif
@@ -545,6 +542,7 @@ public class SmokeTests : TestHelper, IDisposable
     public void RealmIsIgnoredWithFileBasedConfiguration()
     {
         const string configFile = "config-realm.yaml";
+        const string logsEndpoint = "http://localhost:4318/v1/logs";
         using var opAmpServer = new MockOpAmpServer(Output);
         using var profilesCollector = new MockContinuousProfilerCollector(Output);
 
@@ -556,7 +554,7 @@ public class SmokeTests : TestHelper, IDisposable
 
         var payload = RunTestApplicationAndAssertEffectiveConfig(
             opAmpServer,
-            HasEffectiveConfigPayload,
+            config => config.Contains($"endpoint: \"{logsEndpoint}\""),
             GetFileBasedConfigPath(configFile),
             ExpectedYamlConfigContentType,
             frame => ReportsEffectiveConfigCapability(frame) &&
@@ -564,7 +562,6 @@ public class SmokeTests : TestHelper, IDisposable
 
         Assert.Contains("endpoint: \"http://localhost:4318/v1/traces\"", payload);
         Assert.Contains("logger_provider:", payload);
-        Assert.Contains("endpoint: \"http://localhost:4318/v1/logs\"", payload);
         Assert.Contains("cpu_profiler:", payload);
         Assert.Contains("callgraphs:", payload);
 #if NET
@@ -925,18 +922,26 @@ public class SmokeTests : TestHelper, IDisposable
     {
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "true");
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"http://localhost:{opAmpServer.Port}/v1/opamp");
-        SetEnvironmentVariable("LONG_RUNNING", "true");
-
-        using var process = StartTestApplication();
-        Output.WriteLine("ProcessName: " + process?.ProcessName);
-        using var helper = new ProcessHelper(process);
-
-        Assert.NotNull(process);
-        try
+        RunTestApplicationWhile(() =>
         {
             opAmpServer.AssertExpectations();
-            Assert.False(process.HasExited, "The test application exited before the while-running assertions.");
             assertWhileRunning?.Invoke();
+        });
+    }
+
+    private void RunTestApplicationWhile(Action assertions, TestSettings? testSettings = null)
+    {
+        SetEnvironmentVariable("LONG_RUNNING", "true");
+
+        using var process = StartTestApplication(testSettings);
+        Assert.NotNull(process);
+        Output.WriteLine("ProcessName: " + process.ProcessName);
+        using var helper = new ProcessHelper(process);
+
+        try
+        {
+            Assert.False(process.HasExited, "The test application exited before the while-running assertions.");
+            assertions();
             Assert.False(process.HasExited, "The test application exited during the while-running assertions.");
         }
         finally
