@@ -34,32 +34,31 @@ internal static class PluginSettingsHelper
         return string.IsNullOrEmpty(fileName) ? Constants.DefaultFileBasedConfigFileName : fileName!;
     }
 
-    public static uint GetFinalContinuousSamplingInterval(long callStackInterval)
-    {
-        return callStackInterval <= 0 || callStackInterval > uint.MaxValue
-            ? Constants.DefaultSamplingInterval
-            : (uint)callStackInterval;
-    }
-
     public static uint GetFinalContinuousSamplingInterval(
         long callStackInterval,
         bool snapshotsEnabled,
-        uint snapshotsSamplingInterval)
+        uint snapshotsSamplingInterval,
+        bool logAdjustment = true)
     {
-        var interval = GetFinalContinuousSamplingInterval(callStackInterval);
+        if (!IsValidContinuousSamplingInterval(callStackInterval))
+        {
+            Log.Warning($"Invalid CPU profiler sampling interval of {callStackInterval}ms. The supported range is {Constants.MinCpuSamplingIntervalMs}ms to {uint.MaxValue}ms. Using the default of {Constants.DefaultSamplingInterval}ms.");
+            callStackInterval = Constants.DefaultSamplingInterval;
+        }
+
+        var interval = (uint)callStackInterval;
         if (!snapshotsEnabled)
         {
             return interval;
         }
 
         var snapshotInterval = GetFinalSnapshotSamplingInterval(snapshotsSamplingInterval);
-        var finalContinuousSamplingInterval = (interval / snapshotInterval) * snapshotInterval;
-        if (finalContinuousSamplingInterval <= snapshotInterval)
-        {
-            finalContinuousSamplingInterval = snapshotInterval * 2;
-        }
+        // Round the minimum up to a whole number of snapshot intervals.
+        var minSnapshotIntervals = (Constants.MinCpuSamplingIntervalMs + snapshotInterval - 1) / snapshotInterval;
+        var snapshotIntervals = Math.Max(interval / snapshotInterval, Math.Max(2u, minSnapshotIntervals));
+        var finalContinuousSamplingInterval = snapshotIntervals * snapshotInterval;
 
-        if (finalContinuousSamplingInterval != interval)
+        if (logAdjustment && finalContinuousSamplingInterval != interval)
         {
             Log.Warning($"Adjusting continuous profiler call stack interval from {interval}ms to {finalContinuousSamplingInterval}ms to be aligned with snapshot sampling interval of {snapshotInterval}ms.");
         }
@@ -67,19 +66,15 @@ internal static class PluginSettingsHelper
         return finalContinuousSamplingInterval;
     }
 
-    public static uint GetFinalContinuousSamplingInterval(PluginSettings settings)
+    public static bool IsValidContinuousSamplingInterval(long callStackInterval)
     {
-        var snapshotsSamplingInterval = GetFinalSnapshotSamplingInterval(settings.SnapshotsSamplingInterval);
-        return GetFinalContinuousSamplingInterval(
-            settings.CpuProfilerCallStackInterval,
-            settings.SnapshotsEnabled,
-            snapshotsSamplingInterval);
+        return callStackInterval is >= Constants.MinCpuSamplingIntervalMs and <= uint.MaxValue;
     }
 
 #if NET
     public static uint GetFinalMaxMemorySamples(long maxMemorySamplesPerMinute)
     {
-        if (maxMemorySamplesPerMinute <= 0 || maxMemorySamplesPerMinute > 200)
+        if (maxMemorySamplesPerMinute <= 0 || maxMemorySamplesPerMinute > Constants.DefaultMaxMemorySamples)
         {
             return Constants.DefaultMaxMemorySamples;
         }

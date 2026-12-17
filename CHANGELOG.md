@@ -11,6 +11,10 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ### Changed
 
+- **Breaking change:** The minimum AlwaysOn CPU sampling interval is `1000` ms.
+  Startup values below the minimum use the default of `10000` ms before Callgraph
+  alignment. OpAMP rejects updates that specify a value below the minimum.
+
 ### Deprecated
 
 ### Removed
