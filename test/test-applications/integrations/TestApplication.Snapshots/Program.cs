@@ -51,10 +51,7 @@ public class Program
 
         httpClient.Send(httpRequestMessage);
 
-        // Upstream buffer processor doesn't guarantee outstanding buffers are flushed on shutdown.
-        // Wait a bit to allow snapshots to be sent.
-        // Additionally, first export to local collector can take ~2s.
-        // Might need adjustments based on environment.
-        Thread.Sleep(3000);
+        // The test closes standard input after the collector acknowledges the expected snapshot.
+        Console.ReadLine();
     }
 }

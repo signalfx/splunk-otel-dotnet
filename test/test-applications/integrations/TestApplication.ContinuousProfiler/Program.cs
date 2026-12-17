@@ -18,10 +18,13 @@ using System.Diagnostics;
 using My.Custom.Test.Namespace;
 
 ActivitySource activitySource = new("TestApplication.ContinuousProfiler", "1.0.0");
+var stopRequested = Environment.GetEnvironmentVariable("STOP_ON_STDIN_CLOSE") == "true"
+    ? Task.Run(Console.ReadLine)
+    : null;
 
 do
 {
     using var activity = activitySource.StartActivity();
     ClassA.MethodA();
 }
-while (Environment.GetEnvironmentVariable("LONG_RUNNING") == "true");
+while (stopRequested is null ? Environment.GetEnvironmentVariable("LONG_RUNNING") == "true" : !stopRequested.IsCompleted);
