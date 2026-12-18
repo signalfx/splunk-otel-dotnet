@@ -98,9 +98,7 @@ public class SmokeTests : TestHelper, IDisposable
         SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "invalid-exporter");
         SetEnvironmentVariable("SPLUNK_REALM", "us0");
 
-        RunTestApplication(TestSettingsWithDefaultArgs());
-
-        collector.AssertExpectations();
+        RunTestApplicationWhile(() => collector.AssertExpectations(), TestSettingsWithDefaultArgs());
     }
 #endif
 
