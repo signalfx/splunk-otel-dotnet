@@ -11,6 +11,12 @@ meter_provider:
         exporter:
           otlp_http:
             endpoint: "http://localhost:4318/v1/metrics"
+logger_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: "http://logs-collector:4318/v1/logs"
 distribution:
   splunk:
     profiling:
