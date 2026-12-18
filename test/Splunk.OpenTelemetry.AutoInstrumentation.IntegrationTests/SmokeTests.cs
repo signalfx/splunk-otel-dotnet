@@ -42,6 +42,14 @@ public class SmokeTests : TestHelper, IDisposable
     private const string ServiceName = "TestApplication.Smoke";
     private const string ExpectedYamlConfigContentType = "application/yaml; vendor=splunk; v=1.0.0";
     private const string ExpectedEnvVarConfigContentType = "text/plain; format=properties; vendor=splunk; v=1.0.0";
+
+    private static readonly string[] LogBridgeSettings =
+    [
+        "OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED",
+        "OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE",
+        "OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE"
+    ];
+
     private readonly Lazy<TestHttpServer> _testServer;
 
     public SmokeTests(ITestOutputHelper output)
@@ -453,12 +461,6 @@ public class SmokeTests : TestHelper, IDisposable
     [Trait("Category", "EndToEnd")]
     public void RealmDisablesLogBridgesAndProfiling()
     {
-        string[] bridgeSettings =
-        [
-            "OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED",
-            "OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE",
-            "OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE"
-        ];
         using var opAmpServer = new MockOpAmpServer(Output);
         var logsDirectory = DirectoryHelpers.CreateTempDirectory();
 
@@ -474,7 +476,7 @@ public class SmokeTests : TestHelper, IDisposable
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_LOG4NET_INSTRUMENTATION_ENABLED", "true");
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_NLOG_INSTRUMENTATION_ENABLED", "true");
-            foreach (var setting in bridgeSettings)
+            foreach (var setting in LogBridgeSettings)
             {
                 SetEnvironmentVariable(setting, "true");
             }
@@ -507,16 +509,37 @@ public class SmokeTests : TestHelper, IDisposable
 
             var splunkLog = File.ReadAllText(logsDirectory.GetFiles("otel-dotnet-auto-*-Splunk-*.log").Single().FullName);
             Assert.Contains("[Warning] Log bridges and profiling are disabled because SPLUNK_REALM is set.", splunkLog);
-
-            var environmentVariables = ParseSettingsLog(splunkLog, "Environment Variables:");
-            foreach (var setting in bridgeSettings)
-            {
-                Assert.Contains(new KeyValuePair<string, string>(setting, "true"), environmentVariables);
-            }
         }
         finally
         {
             logsDirectory.Delete(true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "EndToEnd")]
+    public void RealmPreservesLogBridgeSettingsInChildProcess()
+    {
+        EnableBytecodeInstrumentation();
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
+        SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
+        SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "otlp");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_FAIL_FAST_ENABLED", "true");
+        foreach (var setting in LogBridgeSettings)
+        {
+            SetEnvironmentVariable(setting, "true");
+        }
+
+        var (standardOutput, _, _) = RunTestApplication(new TestSettings
+        {
+            Arguments = $"--print-child-environment {string.Join(" ", LogBridgeSettings)}"
+        });
+
+        var childEnvironment = ParseSettingsLog(standardOutput, "Child environment variables:");
+        foreach (var setting in LogBridgeSettings)
+        {
+            Assert.Contains(new KeyValuePair<string, string>(setting, "true"), childEnvironment);
         }
     }
 
