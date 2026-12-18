@@ -42,6 +42,14 @@ public class SmokeTests : TestHelper, IDisposable
     private const string ServiceName = "TestApplication.Smoke";
     private const string ExpectedYamlConfigContentType = "application/yaml; vendor=splunk; v=1.0.0";
     private const string ExpectedEnvVarConfigContentType = "text/plain; format=properties; vendor=splunk; v=1.0.0";
+
+    private static readonly string[] LogBridgeSettings =
+    [
+        "OTEL_DOTNET_AUTO_LOGS_ILOGGER_INSTRUMENTATION_ENABLED",
+        "OTEL_DOTNET_AUTO_LOGS_ENABLE_LOG4NET_BRIDGE",
+        "OTEL_DOTNET_AUTO_LOGS_ENABLE_NLOG_BRIDGE"
+    ];
+
     private readonly Lazy<TestHttpServer> _testServer;
 
     public SmokeTests(ITestOutputHelper output)
@@ -72,6 +80,27 @@ public class SmokeTests : TestHelper, IDisposable
 
         collector.AssertExpectations();
     }
+
+#if NET
+    [Fact]
+    [Trait("Category", "EndToEnd")]
+    public void RealmWithUnusedLogExporterStillExportsTraces()
+    {
+        using var collector = new MockSpansCollector(Output);
+        SetExporter(collector);
+        collector.Expect("MyCompany.MyProduct.MyLibrary");
+
+        SetEnvironmentVariable("CORECLR_ENABLE_PROFILING", "0");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "false");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES", "MyCompany.MyProduct.MyLibrary");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_FAIL_FAST_ENABLED", "true");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
+        SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "invalid-exporter");
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
+
+        RunTestApplicationWhile(() => collector.AssertExpectations(), TestSettingsWithDefaultArgs());
+    }
+#endif
 
     [Fact]
     [Trait("Category", "EndToEnd")]
@@ -115,9 +144,8 @@ public class SmokeTests : TestHelper, IDisposable
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_INCLUDE_FORMATTED_MESSAGE", "true");
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
-        RunTestApplication(TestSettingsWithDefaultArgs());
 
-        collector.AssertExpectations();
+        RunTestApplicationWhile(() => collector.AssertExpectations(), new TestSettings { Arguments = "--logs-only" });
     }
 
 #endif
@@ -165,9 +193,7 @@ public class SmokeTests : TestHelper, IDisposable
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
 
-        RunTestApplication(TestSettingsWithDefaultArgs());
-
-        collector.ResourceExpector.AssertExpectations();
+        RunTestApplicationWhile(() => collector.ResourceExpector.AssertExpectations(), new TestSettings { Arguments = "--logs-only" });
     }
 
 #endif
@@ -431,6 +457,92 @@ public class SmokeTests : TestHelper, IDisposable
 
     [Fact]
     [Trait("Category", "EndToEnd")]
+    public void RealmDisablesLogBridgesAndProfiling()
+    {
+        using var opAmpServer = new MockOpAmpServer(Output);
+        var logsDirectory = DirectoryHelpers.CreateTempDirectory();
+
+        try
+        {
+            EnableBytecodeInstrumentation();
+            SetEnvironmentVariable("SPLUNK_REALM", "us0");
+            SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318");
+            SetEnvironmentVariable("SKIP_TELEMETRY_EMISSION", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOG_DIRECTORY", logsDirectory.FullName);
+
+            SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "otlp");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_LOG4NET_INSTRUMENTATION_ENABLED", "true");
+            SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_NLOG_INSTRUMENTATION_ENABLED", "true");
+            foreach (var setting in LogBridgeSettings)
+            {
+                SetEnvironmentVariable(setting, "true");
+            }
+
+            SetEnvironmentVariable("SPLUNK_PROFILER_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_PROFILER_MEMORY_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_SNAPSHOT_PROFILER_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG", "true");
+
+            var payload = RunTestApplicationAndAssertEffectiveConfig(
+                opAmpServer,
+                HasEffectiveConfigPayload,
+                "environment",
+                ExpectedEnvVarConfigContentType,
+                frame => ReportsEffectiveConfigCapability(frame) &&
+                    !((AgentCapabilities)frame.Capabilities).HasFlag(AgentCapabilities.AcceptsRemoteConfig));
+
+            var config = ParseEnvironmentConfigPayload(payload);
+            Assert.Equal("none", config["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]);
+            Assert.Equal("false", config["SPLUNK_PROFILER_ENABLED"]);
+            Assert.Equal("false", config["SPLUNK_PROFILER_MEMORY_ENABLED"]);
+            Assert.Equal("false", config["SPLUNK_SNAPSHOT_PROFILER_ENABLED"]);
+
+            var upstreamLog = File.ReadAllLines(logsDirectory.GetFiles("otel-dotnet-auto-*-Managed-*.log").Single().FullName);
+            Assert.Contains(upstreamLog, line => line.Contains("EnableLog4NetBridge=False, EnableNLogBridge=False"));
+            var enabledInstrumentations = Assert.Single(upstreamLog, line => line.Contains("EnabledInstrumentations:"));
+            Assert.DoesNotContain("ILogger", enabledInstrumentations);
+            Assert.Contains("Log4Net", enabledInstrumentations);
+            Assert.Contains("NLog", enabledInstrumentations);
+
+            var splunkLog = File.ReadAllText(logsDirectory.GetFiles("otel-dotnet-auto-*-Splunk-*.log").Single().FullName);
+            Assert.Contains("[Warning] Log bridges and profiling are disabled because SPLUNK_REALM is set.", splunkLog);
+        }
+        finally
+        {
+            logsDirectory.Delete(true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "EndToEnd")]
+    public void RealmPreservesLogBridgeSettingsInChildProcess()
+    {
+        EnableBytecodeInstrumentation();
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
+        SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_ENABLED", "true");
+        SetEnvironmentVariable("OTEL_LOGS_EXPORTER", "otlp");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_FAIL_FAST_ENABLED", "true");
+        foreach (var setting in LogBridgeSettings)
+        {
+            SetEnvironmentVariable(setting, "true");
+        }
+
+        var (standardOutput, _, _) = RunTestApplication(new TestSettings
+        {
+            Arguments = $"--print-child-environment {string.Join(" ", LogBridgeSettings)}"
+        });
+
+        var childEnvironment = ParseSettingsLog(standardOutput, "Child environment variables:");
+        foreach (var setting in LogBridgeSettings)
+        {
+            Assert.Contains(new KeyValuePair<string, string>(setting, "true"), childEnvironment);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "EndToEnd")]
     public void EffectiveEnvVarConfigUsesResolvedOtlpProtocol()
     {
         using var opAmpServer = new MockOpAmpServer(Output);
@@ -519,27 +631,31 @@ public class SmokeTests : TestHelper, IDisposable
     [Trait("Category", "EndToEnd")]
     public Task EffectiveYamlConfigIsReportedToOpAmp()
     {
+        const string logsEndpoint = "http://logs-collector:4318/v1/logs";
         using var opAmpServer = new MockOpAmpServer(Output);
         using var profilesCollector = new MockContinuousProfilerCollector(Output);
 
         var configFile = GetFileBasedConfigPath("config.yaml");
         EnableBytecodeInstrumentation();
         EnableFileBasedConfig("config.yaml");
+        // A realm disables log bridges and profiling with environment-based configuration.
+        SetEnvironmentVariable("SPLUNK_REALM", "us0");
         SetEnvironmentVariable("SKIP_TELEMETRY_EMISSION", "true");
         SetExporter(profilesCollector);
 
-        // Set traces and service name via env var; yaml substitutes them in.
-        // Metrics endpoint is intentionally not set; yaml fallback value is used instead.
+        // YAML substitutes the trace and log endpoints and uses the fallback for metrics.
         SetEnvironmentVariable(
             "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
             "http://user:password@traces-collector:4318/v1/traces?api_key=secret#fragment");
-        SetEnvironmentVariable("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://logs-collector:4318/v1/logs");
+        SetEnvironmentVariable("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", logsEndpoint);
 
         var payload = RunTestApplicationAndAssertEffectiveConfig(
             opAmpServer,
-            HasEffectiveConfigPayload,
+            config => config.Contains($"endpoint: \"{logsEndpoint}\""),
             configFile,
-            ExpectedYamlConfigContentType);
+            ExpectedYamlConfigContentType,
+            frame => ReportsEffectiveConfigCapability(frame) &&
+                ((AgentCapabilities)frame.Capabilities).HasFlag(AgentCapabilities.AcceptsRemoteConfig));
 
         Assert.DoesNotContain("user", payload);
         Assert.DoesNotContain("password", payload);
@@ -758,9 +874,10 @@ public class SmokeTests : TestHelper, IDisposable
         MockOpAmpServer opAmpServer,
         Func<string, bool> effectiveConfigPredicate,
         string fileName,
-        string contentType)
+        string contentType,
+        Func<AgentToServer, bool>? capabilityPredicate = null)
     {
-        opAmpServer.Expect(ReportsEffectiveConfigCapability, "Reports effective config capability");
+        opAmpServer.Expect(capabilityPredicate ?? ReportsEffectiveConfigCapability, "Reports expected OpAMP capabilities");
         opAmpServer.ExpectEffectiveConfigPayload(
             fileName,
             contentType,
@@ -781,18 +898,26 @@ public class SmokeTests : TestHelper, IDisposable
     {
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "true");
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"http://localhost:{opAmpServer.Port}/v1/opamp");
-        SetEnvironmentVariable("LONG_RUNNING", "true");
-
-        using var process = StartTestApplication();
-        Output.WriteLine("ProcessName: " + process?.ProcessName);
-        using var helper = new ProcessHelper(process);
-
-        Assert.NotNull(process);
-        try
+        RunTestApplicationWhile(() =>
         {
             opAmpServer.AssertExpectations();
-            Assert.False(process.HasExited, "The test application exited before the while-running assertions.");
             assertWhileRunning?.Invoke();
+        });
+    }
+
+    private void RunTestApplicationWhile(Action assertions, TestSettings? testSettings = null)
+    {
+        SetEnvironmentVariable("LONG_RUNNING", "true");
+
+        using var process = StartTestApplication(testSettings);
+        Assert.NotNull(process);
+        Output.WriteLine("ProcessName: " + process.ProcessName);
+        using var helper = new ProcessHelper(process);
+
+        try
+        {
+            Assert.False(process.HasExited, "The test application exited before the while-running assertions.");
+            assertions();
             Assert.False(process.HasExited, "The test application exited during the while-running assertions.");
         }
         finally

@@ -44,7 +44,7 @@ internal class Traces
 
     public void ConfigureTracesOptions(OtlpExporterOptions options)
     {
-        if (!_settings.IsOtlpEndpointSet && _settings.Realm != Constants.None)
+        if (!_settings.IsOtlpEndpointSet && _settings.IsRealmConfigured)
         {
             if (string.IsNullOrEmpty(_settings.AccessToken))
             {

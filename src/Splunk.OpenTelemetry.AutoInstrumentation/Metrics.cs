@@ -38,7 +38,7 @@ internal class Metrics
 
     public void ConfigureMetricsOptions(OtlpExporterOptions options)
     {
-        if (!_settings.IsOtlpEndpointSet && _settings.Realm != Constants.None)
+        if (!_settings.IsOtlpEndpointSet && _settings.IsRealmConfigured)
         {
             if (string.IsNullOrEmpty(_settings.AccessToken))
             {

@@ -17,6 +17,10 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ### Fixed
 
+- With environment-based configuration, setting `SPLUNK_REALM` to a realm
+  disables the `ILogger`, log4net, and NLog bridges and CPU, memory, and
+  Callgraph profiling.
+
 ### Security
 
 ## [1.18.0](https://github.com/signalfx/splunk-otel-dotnet/compare/v1.18.0)

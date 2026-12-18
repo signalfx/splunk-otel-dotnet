@@ -97,7 +97,7 @@ public class Plugin :
     /// </summary>
     public void Initializing()
     {
-        _sdk.Initializing();
+        _sdk.Initializing(Settings.IsRealmConfigured);
         if (Log.IsDebugEnabled)
         {
             Log.LogConfigurationSetup();
@@ -242,6 +242,11 @@ public class Plugin :
     /// <returns>Continuous profiler configuration.</returns>
     public ContinuousProfilerConfiguration GetFirstContinuousProfilerConfiguration()
     {
+        if (Settings.IsRealmConfigured)
+        {
+            return ContinuousProfilerConfiguration.Default;
+        }
+
         var remoteConfigState = ProfilerRuntimeConfiguration.Current;
         var threadSamplingEnabled = remoteConfigState.CpuProfilerEnabled && !Settings.OpAmpRemoteConfigEnabled;
         var threadSamplingInterval = ProfilerRuntimeConfiguration.StartupCpuProfilerCallStackInterval;

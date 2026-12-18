@@ -30,6 +30,9 @@ instrumentation must be configured using environment variables exclusively.
 - `SPLUNK_ACCESS_TOKEN`
 - `SPLUNK_REALM`
 
+With file-based configuration, the YAML file controls exporter routing, log
+bridges, and profiling, including OpAMP remote profiling.
+
 ## OpAMP remote configuration feature
 
 ```yaml

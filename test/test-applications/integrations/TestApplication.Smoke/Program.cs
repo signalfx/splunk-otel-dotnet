@@ -30,11 +30,29 @@ public class Program
 
     public static void Main(string[] args)
     {
+        var command = args.FirstOrDefault();
+        if (command == "--print-environment")
+        {
+            Console.WriteLine("Child environment variables:");
+            foreach (var name in args.Skip(1))
+            {
+                Console.WriteLine($"\t{name}={Environment.GetEnvironmentVariable(name)}");
+            }
+
+            return;
+        }
+
         ConsoleHelper.WriteSplashScreen(args);
 
         // This is needed to verify OpAmp effective config reporting when ILogger integration is used.
         using var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
         var logger = loggerFactory.CreateLogger<Program>();
+
+        if (command == "--print-child-environment")
+        {
+            PrintChildEnvironment(args.Skip(1));
+            return;
+        }
 
         if (Environment.GetEnvironmentVariable("SKIP_TELEMETRY_EMISSION") == "true")
         {
@@ -42,18 +60,55 @@ public class Program
             return;
         }
 
-        if (args.Length != 2)
+        if (args.Length != 1 || args[0] != "--logs-only")
         {
-            throw new InvalidOperationException("Missing arguments. Provide server port with --test-server-port <test-server-port>.");
+            if (args.Length != 2)
+            {
+                throw new InvalidOperationException("Missing arguments. Provide server port with --test-server-port <test-server-port>.");
+            }
+
+            var testServerPort = int.Parse(args[1], CultureInfo.InvariantCulture);
+            EmitTraces(testServerPort);
+            EmitMetrics();
         }
 
-        var testServerPort = int.Parse(args[1], CultureInfo.InvariantCulture);
-
-        EmitTraces(testServerPort);
-        EmitMetrics();
         EmitLogs(logger);
 
         WaitIfLongRunning();
+    }
+
+    private static void PrintChildEnvironment(IEnumerable<string> variableNames)
+    {
+        var arguments = $"--print-environment {string.Join(" ", variableNames)}";
+        var applicationPath = typeof(Program).Assembly.Location;
+#if NETFRAMEWORK
+        var startInfo = new ProcessStartInfo(applicationPath, arguments);
+#else
+        var startInfo = new ProcessStartInfo("dotnet", $"\"{applicationPath}\" {arguments}");
+#endif
+        startInfo.UseShellExecute = false;
+        startInfo.CreateNoWindow = true;
+        startInfo.RedirectStandardOutput = true;
+
+        // Run the probe before any child instrumentation can modify the reported values.
+        startInfo.EnvironmentVariables.Remove("DOTNET_STARTUP_HOOKS");
+        startInfo.EnvironmentVariables["CORECLR_ENABLE_PROFILING"] = "0";
+        startInfo.EnvironmentVariables["COR_ENABLE_PROFILING"] = "0";
+
+        using var child = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the child environment probe.");
+        var output = child.StandardOutput.ReadToEndAsync();
+        if (!child.WaitForExit(30_000))
+        {
+            child.Kill();
+            throw new TimeoutException("The child environment probe timed out.");
+        }
+
+        if (child.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"The child environment probe exited with code {child.ExitCode}.");
+        }
+
+        Console.Write(output.GetAwaiter().GetResult());
     }
 
     private static void WaitIfLongRunning()

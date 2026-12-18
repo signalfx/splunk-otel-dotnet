@@ -6,6 +6,14 @@ plugins/development:
 
 opamp/development:
   server_url: ${OTEL_DOTNET_AUTO_OPAMP_SERVER_URL}
+  features:
+    remote_config:
+
+instrumentation/development:
+  dotnet:
+    logs:
+      log4net:
+        bridge_enabled: true
 
 resource:
   attributes:
