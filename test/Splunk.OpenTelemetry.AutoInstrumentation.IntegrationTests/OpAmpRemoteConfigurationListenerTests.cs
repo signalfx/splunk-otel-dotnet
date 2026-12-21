@@ -32,8 +32,7 @@ public class OpAmpRemoteConfigurationListenerTests
     [InlineData("distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: -1\n")]
-    [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: 0\n")]
-    [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: 2147483648\n")]
+    [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: 4294967296\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        selection_probability: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: null\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        selection_probability: null\n")]
@@ -93,6 +92,8 @@ public class OpAmpRemoteConfigurationListenerTests
     [Theory]
     [InlineData("callgraphs:", 40u, 0.01)]
     [InlineData("callgraphs: {}", 40u, 0.01)]
+    [InlineData("callgraphs:\n        sampling_interval: 0", 40u, 0.01)]
+    [InlineData("callgraphs:\n        sampling_interval: 2147483648", 40u, 0.01)]
     [InlineData("callgraphs:\n        sampling_interval: 80\n        selection_probability: 0.75", 80u, 0.75)]
     public void CallgraphsUseFileBasedYamlParserAndApplySamplingInterval(string callgraphs, uint expectedInterval, double expectedProbability)
     {

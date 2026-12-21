@@ -648,7 +648,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         ApplyConfiguration(new YamlRoot());
         Assert.False(ProfilerRuntimeConfiguration.Current.SnapshotsEnabled);
         Assert.False(selector.Select(context));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
     }
 
     private static async Task CompletesAsync(Task task)

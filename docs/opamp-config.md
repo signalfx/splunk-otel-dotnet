@@ -142,9 +142,10 @@ Supported at runtime:
   Negative YAML values are invalid and cause the configuration update to be rejected.
 - `callgraphs`: enable Callgraph snapshot profiling.
 - `callgraphs.sampling_interval`: change the snapshot sampling interval in
-  milliseconds. Values from `1` to `2147483647` are accepted. If omitted, the
-  default of `40` ms is used. An invalid value causes the configuration update
-  to be rejected.
+  milliseconds. Values from `1` to `2147483647` are used as provided. The
+  default of `40` ms applies when the field is omitted, set to `0`, or set to a
+  value from `2147483648` to `4294967295`. Values that fail parsing as unsigned
+  32-bit integers cause the configuration update to be rejected.
 - `callgraphs.selection_probability`: change the probability of selecting new
   traces. If omitted, the default of `0.01` is used. Values are normalized
   using the same rules as file-based configuration: zero, negative, or NaN values
