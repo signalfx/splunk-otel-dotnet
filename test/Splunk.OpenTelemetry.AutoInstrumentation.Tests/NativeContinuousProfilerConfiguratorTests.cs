@@ -54,7 +54,7 @@ public class NativeContinuousProfilerConfiguratorTests
     }
 
     [Fact]
-    public void NativeConfiguration_UsesControlPlaneAndAppliesRemoteSettingsWithStartupSnapshotInterval()
+    public void NativeConfiguration_UsesControlPlaneAndAppliesRemoteSnapshotInterval()
     {
         var binding = new NativeContinuousProfilerConfigurator.RuntimeConfigurationBinding(typeof(NativeMethodsStub));
         var startupSettings = new PluginSettings(
@@ -82,7 +82,7 @@ public class NativeContinuousProfilerConfiguratorTests
                     {
                         AlwaysOn = new AlwaysOn
                         {
-                            CpuProfiler = new CpuProfiler { SamplingInterval = 1014 },
+                            CpuProfiler = new CpuProfiler { SamplingInterval = 1040 },
                             MemoryProfiler = new MemoryProfiler { MaxMemorySamples = 137 }
                         },
                         Callgraphs = new CallGraphsConfiguration { SamplingInterval = 104 }
@@ -90,11 +90,11 @@ public class NativeContinuousProfilerConfiguratorTests
                 }
             }
         };
-        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(configuration, startupSettings));
+        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(configuration));
 
         Assert.Equal(Authority.ControlPlane, NativeMethodsStub.LastAuthority);
-        Assert.Equal(1014u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
-        Assert.Equal(78u, NativeMethodsStub.LastConfiguration.SnapshotSamplingInterval);
+        Assert.Equal(1040u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
+        Assert.Equal(104u, NativeMethodsStub.LastConfiguration.SnapshotSamplingInterval);
 #if NET
         Assert.Equal(137u, NativeMethodsStub.LastConfiguration.MaxMemorySamplesPerMinute);
 #else
@@ -121,7 +121,7 @@ public class NativeContinuousProfilerConfiguratorTests
         var binding = new NativeContinuousProfilerConfigurator.RuntimeConfigurationBinding(typeof(NativeMethodsStub));
         NativeMethodsStub.Result = ApplyResult.Applied;
 
-        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(null, startupSettings));
+        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(null));
 
         Assert.Equal(0u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
         Assert.Equal(0u, NativeMethodsStub.LastConfiguration.SnapshotSamplingInterval);
@@ -150,7 +150,7 @@ public class NativeContinuousProfilerConfiguratorTests
                 }
             }
         };
-        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(configuration, startupSettings));
+        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(configuration));
 
         Assert.Equal(0u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
 #if NET

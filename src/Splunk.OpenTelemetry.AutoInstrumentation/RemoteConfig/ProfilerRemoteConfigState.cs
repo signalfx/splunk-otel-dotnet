@@ -25,7 +25,7 @@ internal sealed class ProfilerRemoteConfigState
             settings.CpuProfilerEnabled,
             settings.CpuProfilerCallStackInterval,
             settings.SnapshotsEnabled,
-            settings.SnapshotsSamplingInterval,
+            PluginSettingsHelper.GetFinalSnapshotSamplingInterval(settings.SnapshotsSamplingInterval),
             settings.SnapshotsSelectionRate,
 #if NET
             settings.MemoryProfilerEnabled,
@@ -48,7 +48,7 @@ internal sealed class ProfilerRemoteConfigState
     {
         CpuProfilerEnabled = cpuProfilerEnabled;
         SnapshotsEnabled = snapshotsEnabled;
-        SnapshotsSamplingInterval = PluginSettingsHelper.GetFinalSnapshotSamplingInterval(snapshotsSamplingInterval);
+        SnapshotsSamplingInterval = snapshotsSamplingInterval;
         CpuProfilerCallStackInterval = cpuProfilerCallStackInterval;
         SnapshotsSelectionRate = snapshotsSelectionRate;
         MemoryProfilerEnabled = memoryProfilerEnabled;
@@ -69,17 +69,17 @@ internal sealed class ProfilerRemoteConfigState
 
     public double SnapshotsSelectionRate { get; }
 
-    public static ProfilerRemoteConfigState FromRemoteConfiguration(YamlRoot? configuration, PluginSettings startupSettings)
+    public static ProfilerRemoteConfigState FromRemoteConfiguration(YamlRoot? configuration)
     {
         var profiling = configuration?.Distribution?.Splunk?.Profiling;
-        var snapshotsSamplingInterval = startupSettings.SnapshotsSamplingInterval;
-        if (ProfilerRemoteConfigValidator.GetValidationError(profiling, snapshotsSamplingInterval) is { } error)
+        if (ProfilerRemoteConfigValidator.GetValidationError(profiling) is { } error)
         {
             throw new ValidationException(error);
         }
 
         var cpuProfiler = profiling?.AlwaysOn?.CpuProfiler;
         var callgraphs = profiling?.Callgraphs;
+        var snapshotsSamplingInterval = callgraphs?.SamplingInterval ?? Constants.DefaultSnapshotSamplingIntervalMs;
 #if NET
         var memoryProfiler = profiling?.AlwaysOn?.MemoryProfiler;
 #endif

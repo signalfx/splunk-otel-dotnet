@@ -20,27 +20,26 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.RemoteConfig;
 
 internal static class ProfilerRemoteConfigValidator
 {
-    public static string? GetValidationError(ProfilerConfiguration? profiling, uint startupSnapshotsSamplingInterval)
+    public static string? GetValidationError(ProfilerConfiguration? profiling)
     {
-        var alwaysOn = profiling?.AlwaysOn;
-        if (alwaysOn?.CpuProfiler is { } cpuProfiler)
+        var callgraphs = profiling?.Callgraphs;
+        if (callgraphs != null && !PluginSettingsHelper.IsValidSnapshotSamplingInterval(callgraphs.SamplingInterval))
         {
-            var cpuInterval = cpuProfiler.SamplingInterval;
+            return $"callgraphs.sampling_interval must be between 1 and {int.MaxValue} ms.";
+        }
+
+        var alwaysOn = profiling?.AlwaysOn;
+        if (alwaysOn?.CpuProfiler?.SamplingInterval is { } cpuInterval)
+        {
             if (!PluginSettingsHelper.IsValidContinuousSamplingInterval(cpuInterval))
             {
                 return $"always_on.cpu_profiler.sampling_interval must be between {Constants.MinCpuSamplingIntervalMs} and {uint.MaxValue} ms.";
             }
 
-            if (profiling?.Callgraphs != null)
+            if (callgraphs is { SamplingInterval: var snapshotInterval } &&
+                (cpuInterval <= snapshotInterval || cpuInterval % snapshotInterval != 0))
             {
-                var snapshotInterval = PluginSettingsHelper.GetFinalSnapshotSamplingInterval(startupSnapshotsSamplingInterval);
-                var alignedCpuInterval = PluginSettingsHelper.GetFinalContinuousSamplingInterval(
-                    cpuInterval, snapshotsEnabled: true, snapshotsSamplingInterval: snapshotInterval, logAdjustment: false);
-                if (alignedCpuInterval != cpuInterval)
-                {
-                    return $"always_on.cpu_profiler.sampling_interval must be a multiple of the startup Callgraph interval ({snapshotInterval} ms) and at least twice as long. "
-                        + $"The aligned interval for {cpuInterval} ms is {alignedCpuInterval} ms.";
-                }
+                return $"always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval ({snapshotInterval} ms) and at least twice as long.";
             }
         }
 
@@ -51,7 +50,7 @@ internal static class ProfilerRemoteConfigValidator
         }
 #endif
 
-        if (profiling?.Callgraphs is { SelectionProbability: not (> 0 and <= Constants.MaxSnapshotSelectionRate) })
+        if (callgraphs is { SelectionProbability: not (> 0 and <= Constants.MaxSnapshotSelectionRate) })
         {
             return $"callgraphs.selection_probability must be greater than 0 and less than or equal to {Constants.MaxSnapshotSelectionRate}.";
         }

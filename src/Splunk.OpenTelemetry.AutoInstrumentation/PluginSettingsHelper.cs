@@ -37,8 +37,7 @@ internal static class PluginSettingsHelper
     public static uint GetFinalContinuousSamplingInterval(
         long callStackInterval,
         bool snapshotsEnabled,
-        uint snapshotsSamplingInterval,
-        bool logAdjustment = true)
+        uint snapshotsSamplingInterval)
     {
         if (!IsValidContinuousSamplingInterval(callStackInterval))
         {
@@ -58,7 +57,7 @@ internal static class PluginSettingsHelper
         var snapshotIntervals = Math.Max(interval / snapshotInterval, Math.Max(2u, minSnapshotIntervals));
         var finalContinuousSamplingInterval = snapshotIntervals * snapshotInterval;
 
-        if (logAdjustment && finalContinuousSamplingInterval != interval)
+        if (finalContinuousSamplingInterval != interval)
         {
             Log.Warning($"Adjusting continuous profiler call stack interval from {interval}ms to {finalContinuousSamplingInterval}ms to be aligned with snapshot sampling interval of {snapshotInterval}ms.");
         }
@@ -110,12 +109,17 @@ internal static class PluginSettingsHelper
 
     public static uint GetFinalSnapshotSamplingInterval(long snapshotsSamplingInterval)
     {
-        if (snapshotsSamplingInterval <= 0 || snapshotsSamplingInterval > int.MaxValue)
+        if (!IsValidSnapshotSamplingInterval(snapshotsSamplingInterval))
         {
             return Constants.DefaultSnapshotSamplingIntervalMs;
         }
 
         return (uint)snapshotsSamplingInterval;
+    }
+
+    public static bool IsValidSnapshotSamplingInterval(long snapshotsSamplingInterval)
+    {
+        return snapshotsSamplingInterval is > 0 and <= int.MaxValue;
     }
 
     public static double GetFinalSnapshotSelectionProbability(double configuredSelectionRate)

@@ -98,8 +98,8 @@ public class ProfilerRuntimeRemoteConfigurationTests
     }
 
     [Theory]
-    [InlineData(false, 1000u)]
-    [InlineData(true, 1200u)]
+    [InlineData(false, 1200u)]
+    [InlineData(true, 1500u)]
     public void Apply_UsesRemoteSamplingInterval(bool initiallyEnabled, uint cpuSamplingInterval)
     {
         ProfilerRuntimeConfiguration.Initialize(
@@ -147,16 +147,17 @@ public class ProfilerRuntimeRemoteConfigurationTests
         Assert.Equal(cpuSamplingInterval, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
         Assert.Equal(4321u, ProfilerRuntimeConfiguration.StartupCpuProfilerCallStackInterval);
         Assert.True(ProfilerRuntimeConfiguration.Current.SnapshotsEnabled);
-        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(300u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
         Assert.Equal(0.5, ProfilerRuntimeConfiguration.Current.SnapshotsSelectionRate);
     }
 
     [Theory]
-    [InlineData("300", 9900u)]
-    [InlineData("6000", 12000u)]
-    public void Apply_RejectsDefaultCpuIntervalWhenIncompatibleWithStartupSnapshots(
-        string snapshotSamplingInterval,
-        uint expectedAlignedInterval)
+    [InlineData(300u, 9900u)]
+    [InlineData(6000u, 12000u)]
+    [InlineData((uint)int.MaxValue, 4294967294u)]
+    public void Apply_AcceptsCompatibleCpuAndSnapshotIntervals(
+        uint snapshotSamplingInterval,
+        uint cpuSamplingInterval)
     {
         ProfilerRuntimeConfiguration.Initialize(
             CreateSettings(
@@ -164,21 +165,20 @@ public class ProfilerRuntimeRemoteConfigurationTests
                 {
                     { ConfigurationKeys.Splunk.OpAmp.RemoteConfig, "true" },
                     { ConfigurationKeys.Splunk.Snapshots.Enabled, "true" },
-                    { ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs, snapshotSamplingInterval }
+                    { ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs, "80" }
                 }));
 
-        var previous = ProfilerRuntimeConfiguration.Current;
-        var configuration = CreateConfiguration(new ProfilerConfiguration
-        {
-            AlwaysOn = new AlwaysOn { CpuProfiler = new CpuProfiler() },
-            Callgraphs = new CallGraphsConfiguration()
-        });
+        ApplyConfiguration(
+            CreateConfiguration(
+                new ProfilerConfiguration
+                {
+                    Callgraphs = new CallGraphsConfiguration { SamplingInterval = snapshotSamplingInterval },
+                    AlwaysOn = new AlwaysOn { CpuProfiler = new CpuProfiler { SamplingInterval = cpuSamplingInterval } }
+                }));
 
-        var exception = Assert.Throws<ProfilerRemoteConfigState.ValidationException>(() =>
-            ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => Assert.Fail("Invalid configuration reached native apply.")));
-
-        Assert.Contains($"The aligned interval for 10000 ms is {expectedAlignedInterval} ms.", exception.Message, StringComparison.Ordinal);
-        Assert.Same(previous, ProfilerRuntimeConfiguration.Current);
+        Assert.True(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
+        Assert.Equal(cpuSamplingInterval, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
+        Assert.Equal(snapshotSamplingInterval, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
     }
 
     [Fact]
@@ -200,7 +200,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         Assert.True(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
         Assert.Equal((uint)Constants.DefaultSamplingInterval, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
         Assert.True(ProfilerRuntimeConfiguration.Current.SnapshotsEnabled);
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
     }
 
     [Fact]
@@ -415,24 +415,27 @@ public class ProfilerRuntimeRemoteConfigurationTests
     [Theory]
     [InlineData(0u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
     [InlineData(999u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
-    [InlineData(1000u, 100u, 0.75, "The aligned interval for 1000 ms is 1040 ms.", "80")]
-    [InlineData(1234u, 100u, 0.75, "The aligned interval for 1234 ms is 1200 ms.")]
+    [InlineData(1000u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (80 ms) and at least twice as long.", 80u)]
+    [InlineData(1000u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (1000 ms) and at least twice as long.", 1000u)]
+    [InlineData(1234u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (40 ms) and at least twice as long.")]
+    [InlineData(1200u, 100u, 0.75, "callgraphs.sampling_interval must be between 1 and 2147483647 ms.", 0u)]
+    [InlineData(1200u, 100u, 0.75, "callgraphs.sampling_interval must be between 1 and 2147483647 ms.", uint.MaxValue)]
 #if NET
-    [InlineData(1200u, 0u, 0.75, "always_on.memory_profiler.max_memory_samples")]
-    [InlineData(1200u, 201u, 0.75, "always_on.memory_profiler.max_memory_samples")]
+    [InlineData(1200u, 0u, 0.75, "always_on.memory_profiler.max_memory_samples must be between 1 and 200.")]
+    [InlineData(1200u, 201u, 0.75, "always_on.memory_profiler.max_memory_samples must be between 1 and 200.")]
 #endif
-    [InlineData(1200u, 100u, 0.0, "callgraphs.selection_probability")]
-    [InlineData(1200u, 100u, double.NaN, "callgraphs.selection_probability")]
+    [InlineData(1200u, 100u, 0.0, "callgraphs.selection_probability must be greater than 0 and less than or equal to 1.")]
+    [InlineData(1200u, 100u, double.NaN, "callgraphs.selection_probability must be greater than 0 and less than or equal to 1.")]
     public void Apply_RejectsInvalidRemoteSettingsBeforeNativeConfiguration(
         uint cpuInterval,
         uint maxMemorySamples,
         double probability,
         string expectedError,
-        string startupSnapshotsSamplingInterval = "40")
+        uint snapshotSamplingInterval = 40)
     {
         ProfilerRuntimeConfiguration.Initialize(CreateSettings(new NameValueCollection
         {
-            [ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs] = startupSnapshotsSamplingInterval
+            [ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs] = "40"
         }));
         var previous = ProfilerRuntimeConfiguration.Current;
         var configuration = CreateConfiguration(new ProfilerConfiguration
@@ -442,13 +445,13 @@ public class ProfilerRuntimeRemoteConfigurationTests
                 CpuProfiler = new CpuProfiler { SamplingInterval = cpuInterval },
                 MemoryProfiler = new MemoryProfiler { MaxMemorySamples = maxMemorySamples }
             },
-            Callgraphs = new CallGraphsConfiguration { SelectionProbability = probability }
+            Callgraphs = new CallGraphsConfiguration { SamplingInterval = snapshotSamplingInterval, SelectionProbability = probability }
         });
 
         var exception = Assert.Throws<ProfilerRemoteConfigState.ValidationException>(() =>
             ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => Assert.Fail("Invalid configuration reached native apply.")));
 
-        Assert.Contains(expectedError, exception.Message, StringComparison.Ordinal);
+        Assert.Equal(expectedError, exception.Message);
         Assert.Same(previous, ProfilerRuntimeConfiguration.Current);
     }
 
@@ -607,14 +610,14 @@ public class ProfilerRuntimeRemoteConfigurationTests
     }
 
     [Theory]
-    [InlineData(0u, 0.01)]
-    [InlineData(uint.MaxValue, 1.0)]
+    [InlineData(1u, 0.01)]
+    [InlineData((uint)int.MaxValue, 1.0)]
     [InlineData(300u, 0.75)]
-    public void Apply_UsesRemoteCallgraphProbabilityAndStartupSamplingInterval(uint interval, double probability)
+    public void Apply_UsesRemoteCallgraphProbabilityAndSamplingInterval(uint interval, double probability)
     {
         ProfilerRuntimeConfiguration.Initialize(CreateSettings(new NameValueCollection
         {
-            [ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs] = "300"
+            [ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs] = "80"
         }));
 
         ApplyConfiguration(CreateConfiguration(new ProfilerConfiguration
@@ -625,12 +628,12 @@ public class ProfilerRuntimeRemoteConfigurationTests
         var state = ProfilerRuntimeConfiguration.Current;
         Assert.False(state.CpuProfilerEnabled);
         Assert.True(state.SnapshotsEnabled);
-        Assert.Equal(300u, state.SnapshotsSamplingInterval);
+        Assert.Equal(interval, state.SnapshotsSamplingInterval);
         Assert.Equal(probability, state.SnapshotsSelectionRate);
     }
 
     [Fact]
-    public void Apply_UpdatesTraceSelectionOnlyAfterNativeCommitAndKeepsStartupSamplingPeriod()
+    public void Apply_UpdatesTraceSelectionAndSnapshotSamplingIntervalOnlyAfterNativeCommit()
     {
         ProfilerRuntimeConfiguration.Initialize(CreateSettings(new NameValueCollection
         {
@@ -655,7 +658,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
             Callgraphs = new CallGraphsConfiguration { SamplingInterval = 300, SelectionProbability = 0.75 }
         }));
         Assert.True(selector.Select(context));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(300u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
         var committed = ProfilerRuntimeConfiguration.Current;
 
         var rejected = CreateConfiguration(new ProfilerConfiguration
@@ -667,16 +670,16 @@ public class ProfilerRuntimeRemoteConfigurationTests
 
         Assert.Same(committed, ProfilerRuntimeConfiguration.Current);
         Assert.True(selector.Select(context));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(300u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
 
         ApplyConfiguration(CreateConfiguration(new ProfilerConfiguration { Callgraphs = new CallGraphsConfiguration() }));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
         Assert.Equal(0.01, ProfilerRuntimeConfiguration.Current.SnapshotsSelectionRate);
 
         ApplyConfiguration(new YamlRoot());
         Assert.False(ProfilerRuntimeConfiguration.Current.SnapshotsEnabled);
         Assert.False(selector.Select(context));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
     }
 
     private static async Task CompletesAsync(Task task)

@@ -145,7 +145,7 @@ public class ContinuousProfilerTests : TestHelper
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void RemoteConfigurationEnablesUpdatesAndDisablesCallgraphsWithoutChangingSamplingInterval(bool isFileBased)
+    public void RemoteConfigurationEnablesUpdatesAndDisablesCallgraphs(bool isFileBased)
     {
         EnableBytecodeInstrumentation();
         if (isFileBased)
@@ -163,12 +163,12 @@ public class ContinuousProfilerTests : TestHelper
         SetEnvironmentVariable("LONG_RUNNING", "true");
         using var logsCollector = new MockContinuousProfilerCollector(Output);
         SetExporter(logsCollector);
-        var snapshotSamplingInterval = isFileBased ? 40 : 80;
-        var alignedCpuSamplingInterval = isFileBased ? 1000u : 1040u;
+        const uint InitialSnapshotInterval = 80;
+        const uint UpdatedSnapshotInterval = 300;
         var configurations = new[]
         {
-            CreateRemoteCallgraphConfiguration(1, 40, alignedCpuSamplingInterval),
-            CreateRemoteCallgraphConfiguration(2, 300, alignedCpuSamplingInterval, selectionProbability: 0.75),
+            CreateRemoteCallgraphConfiguration(1, InitialSnapshotInterval, 1040),
+            CreateRemoteCallgraphConfiguration(2, UpdatedSnapshotInterval, 1200, selectionProbability: 0.75),
             CreateRemoteCallgraphConfiguration(3, null, 1000)
         };
         var applied = new bool[configurations.Length];
@@ -203,6 +203,7 @@ public class ContinuousProfilerTests : TestHelper
             if (stage < 2 && lastAppliedConfigHash.Equals(configurations[stage].ConfigHash))
             {
                 var probability = stage == 0 ? "1" : "0.75";
+                var snapshotSamplingInterval = stage == 0 ? InitialSnapshotInterval : UpdatedSnapshotInterval;
                 var intervalReported = isFileBased
                     ? effectiveBody.Contains($"sampling_interval: {snapshotSamplingInterval}\n") && effectiveBody.Contains($"selection_probability: {probability}\n")
                     : effectiveBody.Split('\n').Contains($"SPLUNK_SNAPSHOT_SAMPLING_INTERVAL={snapshotSamplingInterval}") && effectiveBody.Split('\n').Contains($"SPLUNK_SNAPSHOT_SELECTION_PROBABILITY={probability}");
@@ -233,22 +234,32 @@ public class ContinuousProfilerTests : TestHelper
                     var body = file.Body.ToStringUtf8().Replace("\r\n", "\n") + "\n";
                     if (isFileBased)
                     {
-                        effective[0] |= body.Contains("sampling_interval: 40\n") && body.Contains("selection_probability: 1\n");
-                        effective[1] |= body.Contains("sampling_interval: 40\n") && body.Contains("selection_probability: 0.75\n");
+                        effective[0] |= body.Contains($"sampling_interval: {InitialSnapshotInterval}\n") &&
+                            body.Contains("sampling_interval: 1040\n") && body.Contains("selection_probability: 1\n");
+                        effective[1] |= body.Contains($"sampling_interval: {UpdatedSnapshotInterval}\n") &&
+                            body.Contains("sampling_interval: 1200\n") && body.Contains("selection_probability: 0.75\n");
                         effective[2] |= effective[1] && !body.Contains("callgraphs:") && body.Contains("sampling_interval: 1000\n");
                     }
                     else
                     {
                         var properties = body.Split('\n');
-                        effective[0] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") && properties.Contains("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=80") && properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=1") && properties.Contains($"SPLUNK_PROFILER_CALL_STACK_INTERVAL={alignedCpuSamplingInterval}");
-                        effective[1] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") && properties.Contains("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=80") && properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=0.75") && properties.Contains($"SPLUNK_PROFILER_CALL_STACK_INTERVAL={alignedCpuSamplingInterval}");
-                        effective[2] |= effective[1] && properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=false") && properties.Contains("SPLUNK_PROFILER_ENABLED=true");
+                        effective[0] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") &&
+                            properties.Contains($"SPLUNK_SNAPSHOT_SAMPLING_INTERVAL={InitialSnapshotInterval}") &&
+                            properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=1") &&
+                            properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=1040");
+                        effective[1] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") &&
+                            properties.Contains($"SPLUNK_SNAPSHOT_SAMPLING_INTERVAL={UpdatedSnapshotInterval}") &&
+                            properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=0.75") &&
+                            properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=1200");
+                        effective[2] |= effective[1] && properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=false") &&
+                            properties.Contains("SPLUNK_PROFILER_ENABLED=true") &&
+                            properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=1000");
                     }
                 }
 
                 return startupConfigurationReported && applied.All(value => value) && effective.All(value => value);
             },
-            "Remote Callgraph enablement, probability update and disablement preserve the startup sampling interval");
+            "Remote Callgraph enablement, sampling interval and probability updates, and disablement");
 
         using var process = StartTestApplication();
         Assert.NotNull(process);
@@ -270,9 +281,8 @@ public class ContinuousProfilerTests : TestHelper
             Output.WriteResult(helper);
         }
 
-        var intervals = GetCpuSamplingIntervals(logsCollector.GetAllLogs(), snapshots: true).ToArray();
-        Assert.NotEmpty(intervals);
-        Assert.All(intervals, interval => Assert.Equal(snapshotSamplingInterval, interval));
+        var intervals = GetCpuSamplingIntervals(logsCollector.GetAllLogs(), snapshots: true).Distinct().OrderBy(interval => interval).ToArray();
+        Assert.Equal(new long[] { InitialSnapshotInterval, UpdatedSnapshotInterval }, intervals);
     }
 
 #if NET

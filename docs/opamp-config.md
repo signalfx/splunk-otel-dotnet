@@ -96,8 +96,8 @@ configuration.
 
 After a remote configuration is applied, subsequent OpAMP effective
 configuration reports reflect the active CPU, memory, and Callgraph profiling
-settings, including the memory sample limit per minute and the trace selection
-probability.
+settings, including the memory sample limit per minute, the Callgraph sampling
+interval, and the trace selection probability.
 
 ### Remote configuration payload
 
@@ -111,6 +111,7 @@ distribution:
         memory_profiler:
           max_memory_samples: 200
       callgraphs:
+        sampling_interval: 80
         selection_probability: 0.01
 ```
 
@@ -143,21 +144,16 @@ Supported at runtime:
   allocation samples collected per minute. On .NET, specify an integer from `1`
   to `200`. If omitted, the default of `200` is used.
 - `callgraphs`: enable Callgraph snapshot profiling.
+- `callgraphs.sampling_interval`: change the snapshot sampling interval in
+  milliseconds. Specify an integer from `1` to `2147483647`. If omitted, the
+  default is `40` ms.
 - `callgraphs.selection_probability`: change the probability of selecting new
   traces. Specify a number greater than `0` and less than or equal to `1`.
   If omitted, the default of `0.01` is used.
 
-The Callgraph sampling interval retains its startup value, including when
-Callgraphs are initially disabled. Configure it before startup using
-`SPLUNK_SNAPSHOT_SAMPLING_INTERVAL` or file-based `callgraphs.sampling_interval`.
-The default is `40` ms. The agent uses the startup interval for every remote
-configuration update.
-
 When a remote payload enables both CPU profiling and Callgraphs, the CPU
-sampling interval must be a multiple of the startup Callgraph sampling interval
-and at least twice as long. An incompatible interval causes the entire payload
-to be rejected. The error includes the aligned interval computed as
-`snapshot * max(2, ceil(1000 / snapshot), floor(cpu / snapshot))`.
+sampling interval, including the default, must be a multiple of the Callgraph
+sampling interval in the same payload and at least twice as long.
 
 Each remote payload replaces CPU, memory, and Callgraph profiling settings. An
 omitted profiler section disables that profiler. If a profiler section is present
