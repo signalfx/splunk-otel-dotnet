@@ -292,6 +292,11 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
 
             ReportStatus(offer.Hash, RemoteConfigStatusCode.Applied);
         }
+        catch (ProfilerRemoteConfigState.ValidationException ex)
+        {
+            _log.Error($"Invalid OpAMP remote configuration. {ex.Message}");
+            ReportStatus(offer.Hash, RemoteConfigStatusCode.Failed, ex.Message);
+        }
         catch (Exception ex)
         {
             _log.Error(ex, "Failed to apply OpAMP remote configuration.");
