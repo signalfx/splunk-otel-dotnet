@@ -217,12 +217,13 @@ public class OpAmpRemoteConfigurationListenerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void HandleRemoteConfiguration_PreservesAnAcceptedOfferWhileTheWorkerIsQueued(bool stopBeforeProcessing)
+    public async Task HandleRemoteConfiguration_KeepsTheNewestOfferWhileTheWorkerIsQueued(bool stopBeforeProcessing)
     {
         var reports = new List<RemoteConfigStatusReport>();
+        var effectiveNotifications = 0;
         var dispatcher = new TestRemoteConfigDispatcher();
         var listener = new OpAmpRemoteConfigurationListener(
-            () => { },
+            () => effectiveNotifications++,
             reports.Add,
             _ => true,
             parseYaml: _ => new YamlRoot(),
@@ -232,42 +233,17 @@ public class OpAmpRemoteConfigurationListenerTests
         listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(CpuProfilerRemoteConfiguration));
 
         var updatedBody = Encoding.UTF8.GetBytes("distribution: {}");
-        Exception? secondOfferError = null;
-        var secondOffer = new Thread(() =>
-        {
-            try
-            {
-                listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, updatedBody);
-            }
-            catch (Exception ex)
-            {
-                secondOfferError = ex;
-            }
-        })
-        {
-            IsBackground = true
-        };
-        var timeout = TimeSpan.FromSeconds(5);
-        secondOffer.Start();
         try
         {
-            Assert.True(
-                SpinWait.SpinUntil(
-                    () => (secondOffer.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0,
-                    timeout),
-                "The receiver did not wait for the pending slot.");
+            await CompletesAsync(Task.Run(() => listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, updatedBody)));
+            Assert.Empty(reports);
             if (stopBeforeProcessing)
             {
                 listener.StopProcessing();
             }
-            else
-            {
-                dispatcher.RunNext();
-            }
 
-            Assert.True(secondOffer.Join(timeout), "The receiver did not return after the pending slot was freed or stopped.");
-            Assert.Null(secondOfferError);
             dispatcher.RunNext();
+            Assert.Equal(stopBeforeProcessing ? 0 : 1, effectiveNotifications);
 
             if (stopBeforeProcessing)
             {
@@ -277,93 +253,152 @@ public class OpAmpRemoteConfigurationListenerTests
 
             Assert.Collection(
                 reports,
-                report => AssertReport(report, [1], RemoteConfigStatusCode.Applying),
-                report => AssertReport(report, [1], RemoteConfigStatusCode.Applied),
                 report => AssertReport(report, [2], RemoteConfigStatusCode.Applying),
                 report => AssertReport(report, [2], RemoteConfigStatusCode.Applied));
         }
         finally
         {
             listener.StopProcessing();
-            secondOffer.Join(timeout);
         }
     }
 
-    [Fact]
-    public void HandleRemoteConfiguration_ChecksMatchingContentBeforeWaitingForASlot()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void HandleRemoteConfiguration_CancelsPendingChangeOnlyForEligibleRollback(bool intervalElapsed, bool differentHash)
     {
         var reports = new List<RemoteConfigStatusReport>();
-        var appliedConfigurations = new List<YamlRoot?>();
-        var firstConfiguration = new YamlRoot();
-        var secondConfiguration = new YamlRoot();
-        var firstBody = Encoding.UTF8.GetBytes(CpuProfilerRemoteConfiguration);
-        var secondBody = Encoding.UTF8.GetBytes("distribution: {}");
-        var timeout = TimeSpan.FromSeconds(5);
-        using var waitingOfferCompleted = new ManualResetEventSlim();
-        Exception? waitingOfferError = null;
+        var timestamp = 0L;
         var dispatcher = new TestRemoteConfigDispatcher();
-        OpAmpRemoteConfigurationListener? listener = null;
-        var waitingOffer = new Thread(() =>
-        {
-            try
-            {
-                listener!.HandleRemoteConfiguration([3], RemoteConfiguration.RemoteConfigContentType, firstBody);
-            }
-            catch (Exception ex)
-            {
-                waitingOfferError = ex;
-            }
-            finally
-            {
-                waitingOfferCompleted.Set();
-            }
-        })
-        {
-            IsBackground = true
-        };
-        listener = new OpAmpRemoteConfigurationListener(
+        var listener = new OpAmpRemoteConfigurationListener(
             () => { },
             reports.Add,
-            configuration =>
+            _ => true,
+            getTimestamp: () => timestamp,
+            parseYaml: _ => new YamlRoot(),
+            queueProcessing: dispatcher.Queue);
+        listener.StartProcessing();
+
+        var firstBody = Encoding.UTF8.GetBytes(CpuProfilerRemoteConfiguration);
+        var secondBody = Encoding.UTF8.GetBytes("distribution: {}");
+        listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, firstBody);
+        dispatcher.RunNext();
+
+        timestamp = 60 * Stopwatch.Frequency;
+        listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
+        timestamp = (intervalElapsed ? 120 : 119) * Stopwatch.Frequency;
+        byte[] rollbackHash = differentHash ? [3] : [1];
+        listener.HandleRemoteConfiguration(rollbackHash, RemoteConfiguration.RemoteConfigContentType, firstBody);
+        dispatcher.RunNext();
+
+        if (intervalElapsed)
+        {
+            Assert.Equal(2, reports.Count);
+            listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
+            dispatcher.RunNext();
+        }
+
+        Assert.Collection(
+            reports,
+            report => AssertReport(report, [1], RemoteConfigStatusCode.Applying),
+            report => AssertReport(report, [1], RemoteConfigStatusCode.Applied),
+            report => AssertReport(report, [2], RemoteConfigStatusCode.Applying),
+            report => AssertReport(report, [2], RemoteConfigStatusCode.Applied));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HandleRemoteConfiguration_KeepsLatestRollbackWhileAnotherOfferApplies(bool updateFails)
+    {
+        var reports = new List<RemoteConfigStatusReport>();
+        var enteredApplication = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseApplication = new ManualResetEventSlim();
+        var applicationCount = 0;
+        var dispatcher = new TestRemoteConfigDispatcher();
+        var listener = new OpAmpRemoteConfigurationListener(
+            () => { },
+            reports.Add,
+            _ =>
             {
-                appliedConfigurations.Add(configuration);
-                if (appliedConfigurations.Count == 1)
+                if (++applicationCount == 2)
                 {
-                    listener!.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
-                    waitingOffer.Start();
-                    Assert.True(SpinWait.SpinUntil(
-                        () => (waitingOffer.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0,
-                        timeout));
-                }
-                else if (appliedConfigurations.Count == 2)
-                {
-                    Assert.True(waitingOfferCompleted.Wait(timeout));
-                    Assert.Null(waitingOfferError);
+                    enteredApplication.SetResult(true);
+                    if (!releaseApplication.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        throw new TimeoutException("Timed out waiting to finish the active attempt.");
+                    }
+
+                    if (updateFails)
+                    {
+                        throw new InvalidOperationException("Application failed.");
+                    }
                 }
 
                 return true;
             },
-            parseYaml: yaml => yaml == CpuProfilerRemoteConfiguration ? firstConfiguration : secondConfiguration,
+            parseYaml: _ => new YamlRoot(),
             queueProcessing: dispatcher.Queue,
             throttleInterval: TimeSpan.Zero);
         listener.StartProcessing();
+
+        var firstBody = Encoding.UTF8.GetBytes(CpuProfilerRemoteConfiguration);
+        var secondBody = Encoding.UTF8.GetBytes("distribution: {}");
+        var supersededBody = Encoding.UTF8.GetBytes("distribution:\n  splunk: {}");
         listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, firstBody);
+        dispatcher.RunNext();
+        listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
 
         try
         {
+            var activeAttempt = Task.Run(dispatcher.RunNext);
+            try
+            {
+                await CompletesAsync(enteredApplication.Task);
+                await CompletesAsync(Task.Run(() =>
+                {
+                    listener.HandleRemoteConfiguration([3], RemoteConfiguration.RemoteConfigContentType, supersededBody);
+                    listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, firstBody);
+                }));
+                Assert.False(dispatcher.HasQueuedWork);
+            }
+            finally
+            {
+                releaseApplication.Set();
+                await CompletesAsync(activeAttempt);
+            }
+
             dispatcher.RunNext();
-            dispatcher.RunNext();
-            dispatcher.RunNext();
-            Assert.Equal(new[] { firstConfiguration, secondConfiguration, firstConfiguration }, appliedConfigurations);
-            AssertReport(reports.Last(), [3], RemoteConfigStatusCode.Applied);
+            Assert.Collection(
+                reports.Take(4),
+                report => AssertReport(report, [1], RemoteConfigStatusCode.Applying),
+                report => AssertReport(report, [1], RemoteConfigStatusCode.Applied),
+                report => AssertReport(report, [2], RemoteConfigStatusCode.Applying),
+                report => AssertReport(
+                    report,
+                    [2],
+                    updateFails ? RemoteConfigStatusCode.Failed : RemoteConfigStatusCode.Applied,
+                    updateFails ? "Application failed." : null));
+
+            if (updateFails)
+            {
+                Assert.Equal(4, reports.Count);
+            }
+            else
+            {
+                Assert.Collection(
+                    reports.Skip(4),
+                    report => AssertReport(report, [1], RemoteConfigStatusCode.Applying),
+                    report => AssertReport(report, [1], RemoteConfigStatusCode.Applied));
+            }
+
+            Assert.Equal(updateFails ? 2 : 3, applicationCount);
+            Assert.False(dispatcher.HasQueuedWork);
         }
         finally
         {
             listener.StopProcessing();
-            if ((waitingOffer.ThreadState & System.Threading.ThreadState.Unstarted) == 0)
-            {
-                Assert.True(waitingOffer.Join(timeout));
-            }
         }
     }
 
@@ -896,6 +931,12 @@ public class OpAmpRemoteConfigurationListenerTests
                 dispatcher.RunNext();
             }
         };
+    }
+
+    private static async Task CompletesAsync(Task task)
+    {
+        Assert.Same(task, await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(5))));
+        await task;
     }
 
     private static void AssertReport(

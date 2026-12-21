@@ -98,13 +98,11 @@ To change it, set
 configuration. Use a non-negative integer in milliseconds. A value of `0`
 disables remote configuration throttling.
 
-Offers that match the remote configuration in use preserve the interval and the
-status of the last attempt. The distribution logs and discards a changed offer
-received during the interval without sending a status or effective configuration
-notification for it. The 60-second default breaks immediate feedback from
-offers that arrive within the window. A server can sustain a paced exchange by
-sending each new offer after the window expires. A single accepted offer can
-produce several reports.
+The distribution logs and discards a changed offer received during the interval
+without sending a status or effective configuration notification for it. The
+60-second default breaks immediate feedback from offers that arrive within the
+window. A server can sustain a paced exchange by sending each new offer after
+the window expires. A single accepted offer can produce several reports.
 
 The server can resend a discarded offer after the interval elapses. Every offer,
 including a resend, requires the complete `splunk.remote.config` file. For the
@@ -114,9 +112,15 @@ retry must arrive at least 30 seconds after the previous failure and pass the
 configured throttle. Attempting a different hash resets the retry history.
 Skipped replays leave the throttle window unchanged.
 
-Eligible offers are processed one at a time. While an attempt runs and a second
-eligible offer is pending, a third eligible offer waits for that slot to free up
-before the OpAMP client can read the next server message.
+Eligible offers are processed one at a time. When an offer is waiting to be
+processed, the newest eligible offer replaces it. Superseded offers produce no
+status or effective configuration reports.
+
+Offers matching the configuration in use preserve the interval and the status
+of the last attempt when no active attempt can change that configuration. An
+eligible matching offer cancels a pending change in this case. If a different
+configuration is already being applied, an eligible rollback can wait in the
+pending slot.
 
 The distribution sets `Applying` for the `AgentRemoteConfig.config_hash` being
 processed, then sets `Applied` or `Failed`. A failed attempt includes an error

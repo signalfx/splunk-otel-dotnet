@@ -27,7 +27,6 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
 {
     private const int MaxApplicationAttempts = 3;
 
-    private static readonly ILogger DefaultLogger = new Logger();
     private static readonly long RetryIntervalTicks = 30 * Stopwatch.Frequency;
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -70,7 +69,7 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
         _queueProcessing = queueProcessing ?? (static callback => _ = Task.Run(callback));
         var interval = throttleInterval ?? TimeSpan.FromMilliseconds(Constants.DefaultOpAmpRemoteConfigThrottleIntervalMilliseconds);
         _throttleIntervalTicks = (long)decimal.Ceiling(interval.Ticks * (decimal)Stopwatch.Frequency / TimeSpan.TicksPerSecond);
-        _log = logger ?? DefaultLogger;
+        _log = logger ?? new Logger();
     }
 
     private enum ProcessingState
@@ -99,7 +98,6 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
         {
             _processingState = ProcessingState.Stopped;
             _pendingConfiguration = null;
-            Monitor.PulseAll(_processingLock);
         }
     }
 
@@ -124,6 +122,13 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
         return mediaType.Equals(RemoteConfiguration.RemoteConfigContentType, StringComparison.OrdinalIgnoreCase);
     }
 
+    // A new OpAMP map hash can carry the same Splunk config file.
+    private static bool MatchesConfiguration(ConfigurationOffer applied, byte[] configHash, string? contentType, byte[] body)
+    {
+        return configHash.AsSpan().SequenceEqual(applied.Hash) ||
+               (IsYamlContentType(contentType) && body.AsSpan().SequenceEqual(applied.Body));
+    }
+
     private void HandleRemoteConfiguration(byte[] configHash, string? contentType, byte[]? body, long receivedAt)
     {
         if (configHash.Length == 0)
@@ -139,42 +144,38 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
 
         lock (_processingLock)
         {
-            if (_processingState == ProcessingState.NotStarted || IsAlreadyApplied(configHash, contentType, body))
+            if (_processingState is ProcessingState.NotStarted or ProcessingState.Stopped)
             {
                 return;
             }
 
-            while (true)
+            // An in-flight attempt can still change which configuration is applied.
+            var matchesStableConfiguration = _appliedConfiguration is { } applied &&
+                (_processingState != ProcessingState.Processing || _lastConfigHash.AsSpan().SequenceEqual(applied.Hash)) &&
+                MatchesConfiguration(applied, configHash, contentType, body);
+            if (matchesStableConfiguration && _pendingConfiguration == null)
             {
-                if (_processingState == ProcessingState.Stopped)
-                {
-                    return;
-                }
+                return;
+            }
 
-                if (_throttleIntervalTicks > 0 && _lastAcceptedReceiptTimestamp is long lastReceipt &&
-                    receivedAt - lastReceipt < _throttleIntervalTicks)
-                {
-                    _log.Warning("Discarding an OpAMP remote configuration update received before the throttle interval elapsed.");
-                    return;
-                }
+            if (_throttleIntervalTicks > 0 && _lastAcceptedReceiptTimestamp is long lastReceipt &&
+                receivedAt - lastReceipt < _throttleIntervalTicks)
+            {
+                _log.Warning("Discarding an OpAMP remote configuration update received before the throttle interval elapsed.");
+                return;
+            }
 
-                if (_pendingConfiguration is not { } pending)
-                {
-                    if (!CanAttempt(configHash, receivedAt))
-                    {
-                        return;
-                    }
+            if (matchesStableConfiguration)
+            {
+                // The newest offer asks to keep the current configuration.
+                _pendingConfiguration = null;
+                return;
+            }
 
-                    break;
-                }
-
-                if (configHash.AsSpan().SequenceEqual(pending.Hash))
-                {
-                    return;
-                }
-
-                // Wait for the worker to take the pending offer.
-                Monitor.Wait(_processingLock);
+            if ((_pendingConfiguration is { } pending && configHash.AsSpan().SequenceEqual(pending.Hash)) ||
+                !CanAttempt(configHash, receivedAt))
+            {
+                return;
             }
 
             _lastAcceptedReceiptTimestamp = receivedAt;
@@ -184,14 +185,6 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
                 ScheduleProcessing();
             }
         }
-    }
-
-    // Called under _processingLock. A new OpAMP map hash can carry the same Splunk config file.
-    private bool IsAlreadyApplied(byte[] configHash, string? contentType, byte[] body)
-    {
-        return _appliedConfiguration is { } applied &&
-               (configHash.AsSpan().SequenceEqual(applied.Hash) ||
-                (IsYamlContentType(contentType) && body.AsSpan().SequenceEqual(applied.Body)));
     }
 
     // Called under _processingLock. A repeat can retry a transient failure after the retry delay.
@@ -214,21 +207,22 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
         ConfigurationOffer configuration;
         lock (_processingLock)
         {
-            if (_processingState != ProcessingState.Scheduled || _pendingConfiguration == null)
+            if (_processingState != ProcessingState.Scheduled)
             {
                 return;
             }
 
-            configuration = _pendingConfiguration;
+            var pending = _pendingConfiguration;
             _pendingConfiguration = null;
-            Monitor.PulseAll(_processingLock);
 
-            if (IsAlreadyApplied(configuration.Hash, configuration.ContentType, configuration.Body))
+            if (pending == null ||
+                (_appliedConfiguration is { } applied && MatchesConfiguration(applied, pending.Hash, pending.ContentType, pending.Body)))
             {
                 _processingState = ProcessingState.Idle;
                 return;
             }
 
+            configuration = pending;
             _processingState = ProcessingState.Processing;
             if (!configuration.Hash.AsSpan().SequenceEqual(_lastConfigHash))
             {
