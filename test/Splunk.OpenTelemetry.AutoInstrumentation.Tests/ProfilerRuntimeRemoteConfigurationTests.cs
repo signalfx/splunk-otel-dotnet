@@ -33,7 +33,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         bool remoteConfigurationEnabled,
         uint expectedSamplingInterval)
     {
-        ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot
+        var settings = new PluginSettings(new YamlRoot
         {
             OpampDevelopment = new OpampDevelopment
             {
@@ -42,8 +42,10 @@ public class ProfilerRuntimeRemoteConfigurationTests
                     RemoteConfig = remoteConfigurationEnabled ? new object() : null
                 }
             }
-        }));
+        });
+        ProfilerRuntimeConfiguration.Initialize(settings);
 
+        Assert.Equal((uint)Constants.DefaultSamplingInterval, settings.CpuProfilerCallStackInterval);
         Assert.False(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
         Assert.Equal(expectedSamplingInterval, ProfilerRuntimeConfiguration.StartupCpuProfilerCallStackInterval);
     }
@@ -189,9 +191,10 @@ public class ProfilerRuntimeRemoteConfigurationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Apply_UsesDefaultSamplingIntervalWhenRemoteIntervalIsOmittedOrZero(bool zeroInterval)
+    [InlineData(null)]
+    [InlineData(0u)]
+    [InlineData(999u)]
+    public void Apply_UsesDefaultSamplingIntervalWhenRemoteIntervalIsOmittedOrBelowMinimum(uint? samplingInterval)
     {
         ProfilerRuntimeConfiguration.Initialize(CreateSettings(new NameValueCollection
         {
@@ -200,9 +203,9 @@ public class ProfilerRuntimeRemoteConfigurationTests
         }));
 
         var cpuProfiler = new CpuProfiler();
-        if (zeroInterval)
+        if (samplingInterval.HasValue)
         {
-            cpuProfiler.SamplingInterval = 0;
+            cpuProfiler.SamplingInterval = samplingInterval.Value;
         }
 
         ApplyConfiguration(CreateConfiguration(new ProfilerConfiguration

@@ -239,8 +239,8 @@ public class ContinuousProfilerTests : TestHelper
                     else
                     {
                         var properties = body.Split('\n');
-                        effective[0] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") && properties.Contains("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=80") && properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=1") && properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=960");
-                        effective[1] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") && properties.Contains("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=80") && properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=0.75") && properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=960");
+                        effective[0] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") && properties.Contains("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=80") && properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=1") && properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=1040");
+                        effective[1] |= properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=true") && properties.Contains("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=80") && properties.Contains("SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=0.75") && properties.Contains("SPLUNK_PROFILER_CALL_STACK_INTERVAL=1040");
                         effective[2] |= effective[1] && properties.Contains("SPLUNK_SNAPSHOT_PROFILER_ENABLED=false") && properties.Contains("SPLUNK_PROFILER_ENABLED=true");
                     }
                 }
@@ -408,6 +408,7 @@ public class ContinuousProfilerTests : TestHelper
     public async Task SubmitThreadSamples(bool isFileBased)
     {
         EnableBytecodeInstrumentation();
+        SetEnvironmentVariable("SPLUNK_PROFILER_CALL_STACK_INTERVAL", "1000");
         if (isFileBased)
         {
             EnableFileBasedConfig("configCpuProfiller.yaml");
@@ -415,7 +416,6 @@ public class ContinuousProfilerTests : TestHelper
         else
         {
             SetEnvironmentVariable("SPLUNK_PROFILER_ENABLED", "true");
-            SetEnvironmentVariable("SPLUNK_PROFILER_CALL_STACK_INTERVAL", "1000");
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES", "TestApplication.ContinuousProfiler");
         }
 
