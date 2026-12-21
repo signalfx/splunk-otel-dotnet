@@ -82,7 +82,7 @@ public class NativeContinuousProfilerConfiguratorTests
                     {
                         AlwaysOn = new AlwaysOn
                         {
-                            CpuProfiler = new CpuProfiler { SamplingInterval = 1000 },
+                            CpuProfiler = new CpuProfiler { SamplingInterval = 1014 },
                             MemoryProfiler = new MemoryProfiler { MaxMemorySamples = 137 }
                         },
                         Callgraphs = new CallGraphsConfiguration { SamplingInterval = 104 }

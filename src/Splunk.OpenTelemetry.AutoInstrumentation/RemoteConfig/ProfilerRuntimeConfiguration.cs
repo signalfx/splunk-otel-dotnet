@@ -48,7 +48,7 @@ internal static class ProfilerRuntimeConfiguration
             {
                 var startupSettings = GetStartupSettings();
                 return startupSettings.CpuProfilerEnabled || startupSettings.OpAmpRemoteConfigEnabled
-                    ? PluginSettingsHelper.GetFinalContinuousSamplingInterval(startupSettings)
+                    ? startupSettings.CpuProfilerCallStackInterval
                     : 0u;
             }
         }

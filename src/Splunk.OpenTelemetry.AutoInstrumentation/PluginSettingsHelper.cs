@@ -37,9 +37,10 @@ internal static class PluginSettingsHelper
     public static uint GetFinalContinuousSamplingInterval(
         long callStackInterval,
         bool snapshotsEnabled,
-        uint snapshotsSamplingInterval)
+        uint snapshotsSamplingInterval,
+        bool logAdjustment = true)
     {
-        if (callStackInterval < Constants.MinCpuSamplingIntervalMs || callStackInterval > uint.MaxValue)
+        if (!IsValidContinuousSamplingInterval(callStackInterval))
         {
             Log.Warning($"Invalid CPU profiler sampling interval of {callStackInterval}ms. The supported range is {Constants.MinCpuSamplingIntervalMs}ms to {uint.MaxValue}ms. Using the default of {Constants.DefaultSamplingInterval}ms.");
             callStackInterval = Constants.DefaultSamplingInterval;
@@ -57,7 +58,7 @@ internal static class PluginSettingsHelper
         var snapshotIntervals = Math.Max(interval / snapshotInterval, Math.Max(2u, minSnapshotIntervals));
         var finalContinuousSamplingInterval = snapshotIntervals * snapshotInterval;
 
-        if (finalContinuousSamplingInterval != interval)
+        if (logAdjustment && finalContinuousSamplingInterval != interval)
         {
             Log.Warning($"Adjusting continuous profiler call stack interval from {interval}ms to {finalContinuousSamplingInterval}ms to be aligned with snapshot sampling interval of {snapshotInterval}ms.");
         }
@@ -65,19 +66,15 @@ internal static class PluginSettingsHelper
         return finalContinuousSamplingInterval;
     }
 
-    public static uint GetFinalContinuousSamplingInterval(PluginSettings settings)
+    public static bool IsValidContinuousSamplingInterval(long callStackInterval)
     {
-        var snapshotsSamplingInterval = GetFinalSnapshotSamplingInterval(settings.SnapshotsSamplingInterval);
-        return GetFinalContinuousSamplingInterval(
-            settings.CpuProfilerCallStackInterval,
-            settings.SnapshotsEnabled,
-            snapshotsSamplingInterval);
+        return callStackInterval is >= Constants.MinCpuSamplingIntervalMs and <= uint.MaxValue;
     }
 
 #if NET
     public static uint GetFinalMaxMemorySamples(long maxMemorySamplesPerMinute)
     {
-        if (maxMemorySamplesPerMinute <= 0 || maxMemorySamplesPerMinute > 200)
+        if (maxMemorySamplesPerMinute <= 0 || maxMemorySamplesPerMinute > Constants.DefaultMaxMemorySamples)
         {
             return Constants.DefaultMaxMemorySamples;
         }
