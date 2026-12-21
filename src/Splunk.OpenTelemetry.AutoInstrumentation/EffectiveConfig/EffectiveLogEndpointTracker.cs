@@ -15,6 +15,7 @@
 // </copyright>
 
 using OpenTelemetry.Exporter;
+using OpenTelemetry.Logs;
 using Splunk.OpenTelemetry.AutoInstrumentation.EffectiveConfig.Resolvers;
 using Splunk.OpenTelemetry.AutoInstrumentation.Logging;
 
@@ -27,14 +28,15 @@ internal sealed class EffectiveLogEndpointTracker
     private readonly Lock _lock = new();
     private readonly List<EffectiveOtlpEndpoint> _endpoints = [];
     private readonly HashSet<EffectiveOtlpEndpoint> _endpointSet = [];
+    private readonly OtlpExporterOptionsCapture<LoggerProvider> _bridgeExporterOptions = new(OtlpEndpointOptionsResolver.ResolveLogEndpoint);
     private readonly Func<IReadOnlyList<EffectiveOtlpEndpoint>?> _bridgeLogEndpointResolver;
     private bool _bridgeLogEndpointsResolved;
     private bool _iloggerLogsConfigured;
     private bool _hasEndpointResolutionFailure;
 
     public EffectiveLogEndpointTracker()
-        : this(ResolveBridgeLogEndpoints)
     {
+        _bridgeLogEndpointResolver = ResolveBridgeLogEndpoints;
     }
 
     internal EffectiveLogEndpointTracker(
@@ -54,6 +56,7 @@ internal sealed class EffectiveLogEndpointTracker
 
             // ILogger owns its LoggerProvider and disables bridge logging, so bridge reflection would report a different logs pipeline.
             _iloggerLogsConfigured = true;
+            _bridgeExporterOptions.ClearPending();
             var hadEndpoints = _endpoints.Count > 0;
             _endpoints.Clear();
             _endpointSet.Clear();
@@ -68,14 +71,19 @@ internal sealed class EffectiveLogEndpointTracker
         {
             if (!_iloggerLogsConfigured)
             {
-                // This hook can run during bridge setup too. Without the ILogger marker, only provider-graph values are known valid.
+                // Keep the options for matching after the bridge provider is built.
+                if (!_bridgeLogEndpointsResolved)
+                {
+                    _bridgeExporterOptions.Capture(options);
+                }
+
                 return false;
             }
 
             try
             {
                 // Upstream's ILogger path calls the marker before configuring OTLP exporters, but SDK export clients do not exist yet.
-                var endpoint = OtlpLogEndpointOptionsResolver.ResolveEndpoint(options);
+                var endpoint = OtlpEndpointOptionsResolver.ResolveLogEndpoint(options);
                 if (!_endpointSet.Add(endpoint))
                 {
                     return false;
@@ -116,13 +124,13 @@ internal sealed class EffectiveLogEndpointTracker
         }
     }
 
-    private static IReadOnlyList<EffectiveOtlpEndpoint>? ResolveBridgeLogEndpoints()
+    private IReadOnlyList<EffectiveOtlpEndpoint>? ResolveBridgeLogEndpoints()
     {
         // NLog/log4net bridges use upstream's LoggerProvider; do not force Lazy.Value here.
         var bridgeLoggerProvider = UpstreamLoggerProviderResolver.GetAlreadyCreatedLoggerProvider();
         return bridgeLoggerProvider == null
             ? null
-            : OtlpEndpointProviderGraphResolver.ResolveLogEndpoints(bridgeLoggerProvider);
+            : OtlpEndpointProviderGraphResolver.ResolveLogEndpoints(bridgeLoggerProvider, _bridgeExporterOptions.GetForProvider(bridgeLoggerProvider));
     }
 
     private void ResolveBridgeLogEndpointsIfNeeded()
@@ -164,6 +172,7 @@ internal sealed class EffectiveLogEndpointTracker
             }
 
             _bridgeLogEndpointsResolved = true;
+            _bridgeExporterOptions.ClearPending();
             _endpoints.Clear();
             if (bridgeLogEndpoints != null)
             {

@@ -15,7 +15,9 @@
 // </copyright>
 
 using System.Collections.Specialized;
+using OpenTelemetry;
 using OpenTelemetry.Exporter;
+using OpenTelemetry.Trace;
 using Splunk.OpenTelemetry.AutoInstrumentation.Configuration;
 using Splunk.OpenTelemetry.AutoInstrumentation.EffectiveConfig;
 
@@ -23,6 +25,48 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.Tests;
 
 public class EffectiveConfigRecorderTests
 {
+    [Fact]
+    public void CaptureTraceEndpoints_PreservesConfiguredKindsForIdenticalDestinations()
+    {
+        const string endpoint = "http://traces-collector:4318/v1/traces";
+        var recorder = CreateRecorder(() => null);
+        OtlpExporterOptions? simpleExporterOptions = null;
+        using var provider = global::OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddOtlpExporter(options =>
+            {
+                options.Endpoint = new Uri(endpoint);
+                options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                options.ExportProcessorType = ExportProcessorType.Batch;
+                options.BatchExportProcessorOptions = new BatchExportActivityProcessorOptions
+                {
+                    MaxExportBatchSize = 1,
+                    ExporterTimeoutMilliseconds = 0
+                };
+                recorder.CaptureTraceExporterOptions(options);
+            })
+            .AddOtlpExporter(options =>
+            {
+                options.Endpoint = new Uri(endpoint);
+                options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                options.ExportProcessorType = ExportProcessorType.Simple;
+                simpleExporterOptions = options;
+                recorder.CaptureTraceExporterOptions(options);
+            })
+            .Build();
+
+        recorder.CaptureTraceEndpoints(provider);
+        Assert.NotNull(simpleExporterOptions);
+        simpleExporterOptions.ExportProcessorType = ExportProcessorType.Batch;
+        recorder.CaptureTraceEndpoints(provider);
+
+        Assert.Equal(
+            [
+                EffectiveOtlpEndpoint.Http(endpoint, EffectiveOtlpPipelineType.Batch),
+                EffectiveOtlpEndpoint.Http(endpoint, EffectiveOtlpPipelineType.Simple)
+            ],
+            recorder.CreateSnapshot(EffectiveProfilerState.None).TraceEndpoints);
+    }
+
     [Fact]
     public void CreateSnapshot_CapturesBridgeLoggerProviderEndpoints()
     {

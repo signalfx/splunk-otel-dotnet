@@ -140,6 +140,7 @@ public class Plugin :
     public void ConfigureTracesOptions(OtlpExporterOptions options)
     {
         _traces.ConfigureTracesOptions(options);
+        _opAmp.RecordTraceExporterOptions(options);
     }
 
     /// <summary>
