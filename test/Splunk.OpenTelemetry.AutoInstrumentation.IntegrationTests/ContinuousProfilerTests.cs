@@ -167,9 +167,9 @@ public class ContinuousProfilerTests : TestHelper
         const uint UpdatedSnapshotInterval = 300;
         var configurations = new[]
         {
-            CreateRemoteCallgraphConfiguration(1, InitialSnapshotInterval),
-            CreateRemoteCallgraphConfiguration(2, UpdatedSnapshotInterval, selectionProbability: 0.75),
-            CreateRemoteCallgraphConfiguration(3, null)
+            CreateRemoteCallgraphConfiguration(1, InitialSnapshotInterval, 1040),
+            CreateRemoteCallgraphConfiguration(2, UpdatedSnapshotInterval, 1200, selectionProbability: 0.75),
+            CreateRemoteCallgraphConfiguration(3, null, 1000)
         };
         var applied = new bool[configurations.Length];
         var effective = new bool[configurations.Length];
@@ -522,9 +522,9 @@ public class ContinuousProfilerTests : TestHelper
         }
     }
 
-    private static AgentRemoteConfig CreateRemoteCallgraphConfiguration(byte hash, uint? samplingInterval, double selectionProbability = 1.0)
+    private static AgentRemoteConfig CreateRemoteCallgraphConfiguration(byte hash, uint? samplingInterval, uint cpuSamplingInterval, double selectionProbability = 1.0)
     {
-        var yaml = "distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: 1000\n";
+        var yaml = FormattableString.Invariant($"distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: {cpuSamplingInterval}\n");
         if (samplingInterval.HasValue)
         {
             yaml += FormattableString.Invariant($"      callgraphs:\n        sampling_interval: {samplingInterval}\n        selection_probability: {selectionProbability}\n");

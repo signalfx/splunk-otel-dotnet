@@ -110,7 +110,7 @@ internal class PluginSettings
                 if (profilingConfig.AlwaysOn.CpuProfiler != null)
                 {
                     CpuProfilerEnabled = true;
-                    var callStackInterval = profilingConfig.AlwaysOn.CpuProfiler.SamplingInterval;
+                    var callStackInterval = profilingConfig.AlwaysOn.CpuProfiler.SamplingInterval ?? Constants.DefaultSamplingInterval;
                     CpuProfilerCallStackInterval = PluginSettingsHelper.GetFinalContinuousSamplingInterval(callStackInterval, SnapshotsEnabled, SnapshotsSamplingInterval);
                 }
 

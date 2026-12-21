@@ -48,7 +48,7 @@ internal static class ProfilerRuntimeConfiguration
             {
                 var startupSettings = GetStartupSettings();
                 return startupSettings.CpuProfilerEnabled || startupSettings.OpAmpRemoteConfigEnabled
-                    ? PluginSettingsHelper.GetFinalContinuousSamplingInterval(startupSettings)
+                    ? startupSettings.CpuProfilerCallStackInterval
                     : 0u;
             }
         }
@@ -124,7 +124,7 @@ internal static class ProfilerRuntimeConfiguration
         lock (Sync)
         {
             var startupSettings = GetStartupSettings();
-            var next = ProfilerRemoteConfigState.FromRemoteConfiguration(configuration, startupSettings);
+            var next = ProfilerRemoteConfigState.FromRemoteConfiguration(configuration);
             configureNative(startupSettings, next);
             Volatile.Write(ref _state, next);
         }

@@ -15,6 +15,12 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 ### Changed
 
 - Updated to [OpenTelemetry .NET Auto Instrumentation v1.21.0](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/releases/tag/v1.21.0).
+- OpAMP validates the CPU and Callgraph sampling intervals, memory sample limit,
+  and Callgraph selection probability before applying a profiling update. When
+  both profilers are enabled, the explicit CPU interval must be a multiple of
+  the Callgraph interval in the payload and at least twice as long. The agent
+  aligns the default CPU interval when omitted. For invalid updates the agent
+  logs the reason, reports `Failed`, and keeps the active configuration.
 
 ### Deprecated
 
@@ -30,8 +36,8 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 ### Security
 
 - **Breaking change:** AlwaysOn CPU profiling requires a sampling interval of at
-  least `1000` ms at startup and through OpAMP. Values below the minimum use the
-  default interval of `10000` ms before Callgraph alignment.
+  least `1000` ms at startup and through OpAMP. At startup, values below the
+  minimum use the default interval of `10000` ms before Callgraph alignment.
 
 ## [1.18.0](https://github.com/signalfx/splunk-otel-dotnet/compare/v1.18.0)
 
