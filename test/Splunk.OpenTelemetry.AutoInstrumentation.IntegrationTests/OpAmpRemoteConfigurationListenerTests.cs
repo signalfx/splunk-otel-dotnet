@@ -15,11 +15,11 @@
 // </copyright>
 
 #if NET
-using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using OpenTelemetry.OpAmp.Client.Messages;
 using Splunk.OpenTelemetry.AutoInstrumentation.Configuration.FileBasedConfiguration;
+using Splunk.OpenTelemetry.AutoInstrumentation.Configuration.FileBasedConfiguration.Parser;
 using Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
 using Splunk.OpenTelemetry.AutoInstrumentation.RemoteConfig;
 
@@ -28,63 +28,39 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests;
 public class OpAmpRemoteConfigurationListenerTests
 {
     [Theory]
+    [InlineData("", 60_000)]
+    [InlineData("\n      throttle_interval: 0", 0)]
+    [InlineData("\n      throttle_interval: 1500", 1500)]
+    public void YamlRemoteConfigFeatureUsesTheConfiguredThrottleInterval(string throttleOption, int expectedMilliseconds)
+    {
+        _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
+        var configuration = YamlConfigurationParser.ParseContent($"""
+            opamp/development:
+              features:
+                remote_config:{throttleOption}
+            """);
+
+        Assert.NotNull(configuration);
+        var settings = new PluginSettings(configuration);
+        Assert.True(settings.OpAmpRemoteConfigEnabled);
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMilliseconds), settings.OpAmpRemoteConfigThrottleInterval);
+    }
+
+    [Theory]
     [InlineData("distribution: [")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        selection_probability: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: null\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        selection_probability: null\n")]
-    public void InvalidYamlIsNotRetriedAndNewConfigurationCanBeApplied(string invalidYaml)
+    public void RemoteConfigParserRejectsInvalidYaml(string invalidYaml)
     {
-        var assemblyPath = Path.Combine(
-            EnvironmentHelper.GetFalloutBuildOutput(),
-            "net",
-            "OpenTelemetry.AutoInstrumentation.dll");
-        _ = Assembly.LoadFrom(assemblyPath);
+        var parserAssembly = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
 
-        var configHash = new byte[] { 1, 2, 3 };
-        var reports = new List<RemoteConfigStatusReport>();
-        var parseAttempts = 0;
-        var appliedCount = 0;
-        YamlRoot? appliedConfiguration = null;
-        var timestamp = 0L;
-        var listener = new OpAmpRemoteConfigurationListener(
-            () => appliedCount++,
-            report =>
-            {
-                reports.Add(report);
-                return Task.CompletedTask;
-            },
-            configuration => appliedConfiguration = configuration,
-            () => timestamp,
-            yaml =>
-            {
-                parseAttempts++;
-                return RemoteConfiguration.ParseYaml(yaml);
-            });
+        var error = Record.Exception(() => RemoteConfiguration.ParseYaml(invalidYaml));
 
-        foreach (var nextTimestamp in new[] { 0L, 30 * Stopwatch.Frequency, 60 * Stopwatch.Frequency, 3600 * Stopwatch.Frequency })
-        {
-            timestamp = nextTimestamp;
-            listener.HandleRemoteConfiguration(configHash.ToArray(), RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(invalidYaml));
-        }
-
-        Assert.Equal(1, parseAttempts);
-        Assert.Equal(0, appliedCount);
-        Assert.Null(appliedConfiguration);
-        Assert.Equal(new[] { RemoteConfigStatusCode.Applying, RemoteConfigStatusCode.Failed }, reports.Select(report => report.Status));
-        Assert.All(reports, report => Assert.Equal(configHash, report.LastRemoteConfigHash.ToArray()));
-        Assert.False(string.IsNullOrEmpty(reports[1].ErrorMessage));
-
-        var nextConfigHash = new byte[] { 4, 5, 6 };
-        const string ValidYaml = "distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: 1234\n";
-        listener.HandleRemoteConfiguration(nextConfigHash, RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(ValidYaml));
-
-        Assert.Equal(2, parseAttempts);
-        Assert.Equal(1, appliedCount);
-        Assert.Equal(1234u, appliedConfiguration?.Distribution?.Splunk?.Profiling?.AlwaysOn?.CpuProfiler?.SamplingInterval);
-        Assert.Equal(new[] { RemoteConfigStatusCode.Applying, RemoteConfigStatusCode.Applied }, reports.Skip(2).Select(report => report.Status));
-        Assert.All(reports.Skip(2), report => Assert.Equal(nextConfigHash, report.LastRemoteConfigHash.ToArray()));
+        Assert.NotNull(error);
+        Assert.Same(parserAssembly, error.GetType().Assembly);
     }
 
     [Theory]
@@ -96,17 +72,18 @@ public class OpAmpRemoteConfigurationListenerTests
         _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
         ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot()));
         var reports = new List<RemoteConfigStatusReport>();
+        Action? queuedWork = null;
         var listener = new OpAmpRemoteConfigurationListener(
             () => { },
-            report =>
-            {
-                reports.Add(report);
-                return Task.CompletedTask;
-            },
-            configuration => ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => { }));
+            reports.Add,
+            configuration => ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => true),
+            queueProcessing: callback => queuedWork = callback);
+        listener.StartProcessing();
         var yaml = "distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: 10000\n      " + callgraphs + "\n";
 
         listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(yaml));
+        Assert.NotNull(queuedWork);
+        queuedWork();
 
         Assert.True(reports.Last().Status == RemoteConfigStatusCode.Applied, reports.Last().ErrorMessage);
         Assert.Equal(new[] { RemoteConfigStatusCode.Applying, RemoteConfigStatusCode.Applied }, reports.Select(report => report.Status));

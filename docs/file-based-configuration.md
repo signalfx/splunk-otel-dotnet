@@ -32,11 +32,19 @@ instrumentation must be configured using environment variables exclusively.
 
 ## OpAMP remote configuration feature
 
+Use the top-level `opamp/development` block in the .NET auto-instrumentation
+configuration.
+
 ```yaml
 opamp/development:
   features:
     remote_config:
+      throttle_interval: 60000
 ```
+
+`throttle_interval` sets the minimum time in milliseconds between accepted
+remote configuration updates. It defaults to `60000`. Set it to `0` to
+disable throttling.
 
 ## Trace Response Header configuration
 

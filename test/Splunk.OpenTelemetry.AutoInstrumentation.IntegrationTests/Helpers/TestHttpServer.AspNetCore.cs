@@ -38,6 +38,11 @@ public class TestHttpServer : IDisposable
     private readonly IHost _listener;
 
     public TestHttpServer(ITestOutputHelper output, string name, params PathHandler[] pathHandlers)
+        : this(output, name, enableWebSockets: false, pathHandlers)
+    {
+    }
+
+    internal TestHttpServer(ITestOutputHelper output, string name, bool enableWebSockets, params PathHandler[] pathHandlers)
     {
         _output = output;
         _name = name;
@@ -50,6 +55,11 @@ public class TestHttpServer : IDisposable
                         options.Listen(IPAddress.Loopback, 0)) // dynamic port
                     .Configure(x =>
                     {
+                        if (enableWebSockets)
+                        {
+                            x.UseWebSockets();
+                        }
+
                         foreach (var pathHandler in pathHandlers)
                         {
                             x.Map(pathHandler.Path, x =>

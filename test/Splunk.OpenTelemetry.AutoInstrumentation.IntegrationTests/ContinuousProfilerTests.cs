@@ -26,9 +26,146 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests;
 
 public class ContinuousProfilerTests : TestHelper
 {
+    private const string RemoteConfigContentType = "application/yaml";
+    private const string UnsupportedRemoteConfigContentType = "text/plain";
+
     public ContinuousProfilerTests(ITestOutputHelper output)
         : base("ContinuousProfiler", output)
     {
+    }
+
+#if NET
+    [Fact]
+    public void ReportsFailureForOfferInFirstWebSocketResponse()
+    {
+        ConfigureRemoteConfigTestApplication();
+
+        var offer = CreateRemoteCpuConfiguration(enabled: true, hash: 1, contentType: UnsupportedRemoteConfigContentType);
+        var offerSent = false;
+        using var opAmpServer = new MockOpAmpServer(Output, configureRemoteConfigResponse: (_, response) =>
+        {
+            if (!offerSent)
+            {
+                response.RemoteConfig = offer;
+                offerSent = true;
+            }
+        });
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"ws://localhost:{opAmpServer.Port}/v1/opamp");
+
+        opAmpServer.Expect(
+            frame => ReportsRemoteConfigFailure(frame, offer.ConfigHash),
+            "The offer in the first WebSocket response produces a Failed status with a validation error");
+
+        RunUntilOpAmpExpectationsMet(
+            opAmpServer,
+            "The application exited before the remote configuration report was received.",
+            TimeSpan.FromSeconds(30));
+    }
+#endif
+
+    [Fact]
+    public void ReportsBothHttpRemoteConfigFailuresWithThrottlingDisabled()
+    {
+        ConfigureRemoteConfigTestApplication();
+        SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL", "0");
+
+        var firstOffer = CreateRemoteCpuConfiguration(enabled: true, hash: 1, samplingInterval: 1100, contentType: UnsupportedRemoteConfigContentType);
+        var secondOffer = CreateRemoteCpuConfiguration(enabled: true, hash: 2, samplingInterval: 2100, contentType: UnsupportedRemoteConfigContentType);
+        var firstOfferSent = false;
+        var secondOfferSent = false;
+        using var opAmpServer = new MockOpAmpServer(Output, configureRemoteConfigResponse: (frame, response) =>
+        {
+            if (!firstOfferSent)
+            {
+                response.RemoteConfig = firstOffer;
+                firstOfferSent = true;
+            }
+            else if (!secondOfferSent &&
+                     frame.RemoteConfigStatus is { Status: RemoteConfigStatuses.Failed } status &&
+                     status.LastRemoteConfigHash.Equals(firstOffer.ConfigHash))
+            {
+                response.RemoteConfig = secondOffer;
+                secondOfferSent = true;
+            }
+        });
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"http://localhost:{opAmpServer.Port}/v1/opamp");
+
+        opAmpServer.Expect(
+            frame => ReportsRemoteConfigFailure(frame, firstOffer.ConfigHash),
+            "The first HTTP offer produces a Failed status with a validation error");
+        opAmpServer.Expect(
+            frame => ReportsRemoteConfigFailure(frame, secondOffer.ConfigHash),
+            "The second HTTP offer produces a Failed status with a validation error");
+
+        RunUntilOpAmpExpectationsMet(opAmpServer, "The application exited before reporting both remote configuration failures.");
+    }
+
+    [Theory]
+    [InlineData("http")]
+#if NET
+    [InlineData("ws")]
+#endif
+    public void EarlyRemoteConfigOfferDoesNotChangeReportedStatusOrEffectiveConfiguration(string scheme)
+    {
+        ConfigureRemoteConfigTestApplication();
+        using var logsCollector = new MockContinuousProfilerCollector(Output);
+        SetExporter(logsCollector);
+
+        const uint appliedInterval = 1100;
+        const uint discardedInterval = 2100;
+        var firstOffer = CreateRemoteCpuConfiguration(enabled: true, hash: 1, samplingInterval: appliedInterval);
+        var earlyOffer = CreateRemoteCpuConfiguration(enabled: true, hash: 2, samplingInterval: discardedInterval);
+        var firstOfferSent = false;
+        var firstOfferApplied = false;
+        var firstEffectiveConfigReported = false;
+        ulong? earlyOfferSequence = null;
+        using var opAmpServer = new MockOpAmpServer(Output, configureRemoteConfigResponse: (frame, response) =>
+        {
+            if (!firstOfferSent)
+            {
+                response.RemoteConfig = firstOffer;
+                firstOfferSent = true;
+                return;
+            }
+
+            if (earlyOfferSequence != null)
+            {
+                return;
+            }
+
+            // Observe the unsolicited effective configuration before requesting full state.
+            firstOfferApplied |= frame.RemoteConfigStatus is { Status: RemoteConfigStatuses.Applied } status &&
+                                 status.LastRemoteConfigHash.Equals(firstOffer.ConfigHash);
+            firstEffectiveConfigReported |= ReportsEffectiveCpuProfiling(frame, appliedInterval);
+            if (firstOfferApplied && firstEffectiveConfigReported)
+            {
+                response.RemoteConfig = earlyOffer;
+                response.Flags = (ulong)ServerToAgentFlags.ReportFullState;
+                earlyOfferSequence = frame.SequenceNum;
+            }
+        });
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"{scheme}://localhost:{opAmpServer.Port}/v1/opamp");
+
+        opAmpServer.Expect(
+            frame =>
+            {
+                var status = frame.RemoteConfigStatus;
+                Assert.False(status?.LastRemoteConfigHash.Equals(earlyOffer.ConfigHash) == true);
+                Assert.False(ReportsEffectiveCpuProfiling(frame, discardedInterval));
+                return earlyOfferSequence is ulong offeredAfter &&
+                       frame.SequenceNum > offeredAfter &&
+                       frame.AgentDescription != null &&
+                       frame.Health != null &&
+                       status is { Status: RemoteConfigStatuses.Applied } &&
+                       status.LastRemoteConfigHash.Equals(firstOffer.ConfigHash) &&
+                       ReportsEffectiveCpuProfiling(frame, appliedInterval);
+            },
+            $"The full-state response to the early {scheme} offer retains the first offer's status and effective configuration");
+
+        RunUntilOpAmpExpectationsMet(
+            opAmpServer,
+            "The application exited before reporting full state after the early remote configuration offer.",
+            TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -37,6 +174,7 @@ public class ContinuousProfilerTests : TestHelper
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("SPLUNK_PROFILER_ENABLED", "false");
         SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG", "true");
+        SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL", "0");
         SetEnvironmentVariable("SPLUNK_PROFILER_CALL_STACK_INTERVAL", "3000");
         SetEnvironmentVariable("SPLUNK_PROFILER_EXPORT_INTERVAL", "1000");
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "true");
@@ -52,7 +190,7 @@ public class ContinuousProfilerTests : TestHelper
         var disableSent = false;
         var lastAppliedConfigHash = ByteString.Empty;
         string[] effectiveConfigProperties = [];
-        using var opAmpServer = new MockOpAmpServer(Output, remoteConfiguration: frame =>
+        using var opAmpServer = new MockOpAmpServer(Output, configureRemoteConfigResponse: (frame, response) =>
         {
             if (frame.RemoteConfigStatus?.Status == RemoteConfigStatuses.Applied)
             {
@@ -81,7 +219,7 @@ public class ContinuousProfilerTests : TestHelper
                 disableSent = SpinWait.SpinUntil(() => GetCpuSamplingIntervals(logsCollector.GetAllLogs()).Contains(2000), TestTimeout.Expectation);
             }
 
-            return disableSent ? disabledConfig : updateSent ? updatedConfig : enabledConfig;
+            response.RemoteConfig = disableSent ? disabledConfig : updateSent ? updatedConfig : enabledConfig;
         });
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"http://localhost:{opAmpServer.Port}/v1/opamp");
 
@@ -113,25 +251,10 @@ public class ContinuousProfilerTests : TestHelper
             },
             "Remote CPU enable, sampling interval update, and disable are applied and reflected in effective configuration");
 
-        using var process = StartTestApplication();
-        Assert.NotNull(process);
-        using var helper = new ProcessHelper(process);
-        try
-        {
-            opAmpServer.AssertExpectations(TimeSpan.FromTicks(3 * TestTimeout.Expectation.Ticks));
-            Assert.False(process.HasExited, "The application exited before all remote CPU transitions completed.");
-        }
-        finally
-        {
-            if (!process.HasExited)
-            {
-                process.Kill();
-            }
-
-            Assert.True(process.WaitForExit((int)TestTimeout.ProcessExit.TotalMilliseconds));
-            helper.Drain(TimeSpan.FromSeconds(5));
-            Output.WriteResult(helper);
-        }
+        RunUntilOpAmpExpectationsMet(
+            opAmpServer,
+            "The application exited before all remote CPU transitions completed.",
+            TimeSpan.FromTicks(3 * TestTimeout.Expectation.Ticks));
 
         var logsData = logsCollector.GetAllLogs();
         Assert.NotEmpty(logsData);
@@ -155,6 +278,7 @@ public class ContinuousProfilerTests : TestHelper
         else
         {
             SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG", "true");
+            SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL", "0");
             SetEnvironmentVariable("SPLUNK_PROFILER_EXPORT_INTERVAL", "1000");
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "true");
             SetEnvironmentVariable("SPLUNK_SNAPSHOT_SAMPLING_INTERVAL", "80");
@@ -176,7 +300,7 @@ public class ContinuousProfilerTests : TestHelper
         var lastAppliedConfigHash = ByteString.Empty;
         var effectiveBody = string.Empty;
         var startupConfigurationReported = false;
-        using var opAmpServer = new MockOpAmpServer(Output, remoteConfiguration: frame =>
+        using var opAmpServer = new MockOpAmpServer(Output, configureRemoteConfigResponse: (frame, response) =>
         {
             if (frame.RemoteConfigStatus?.Status == RemoteConfigStatuses.Applied)
             {
@@ -196,7 +320,7 @@ public class ContinuousProfilerTests : TestHelper
 
             if (!startupConfigurationReported)
             {
-                return null;
+                return;
             }
 
             if (stage < 2 && lastAppliedConfigHash.Equals(configurations[stage].ConfigHash))
@@ -213,7 +337,7 @@ public class ContinuousProfilerTests : TestHelper
                 }
             }
 
-            return configurations[stage];
+            response.RemoteConfig = configurations[stage];
         });
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"http://localhost:{opAmpServer.Port}/v1/opamp");
         opAmpServer.Expect(
@@ -249,25 +373,10 @@ public class ContinuousProfilerTests : TestHelper
             },
             "Remote Callgraph enablement, probability update and disablement preserve the startup sampling interval");
 
-        using var process = StartTestApplication();
-        Assert.NotNull(process);
-        using var helper = new ProcessHelper(process);
-        try
-        {
-            opAmpServer.AssertExpectations(TimeSpan.FromTicks(3 * TestTimeout.Expectation.Ticks));
-            Assert.False(process.HasExited, "The application exited before all remote Callgraph transitions completed.");
-        }
-        finally
-        {
-            if (!process.HasExited)
-            {
-                process.Kill();
-            }
-
-            Assert.True(process.WaitForExit((int)TestTimeout.ProcessExit.TotalMilliseconds));
-            helper.Drain(TimeSpan.FromSeconds(5));
-            Output.WriteResult(helper);
-        }
+        RunUntilOpAmpExpectationsMet(
+            opAmpServer,
+            "The application exited before all remote Callgraph transitions completed.",
+            TimeSpan.FromTicks(3 * TestTimeout.Expectation.Ticks));
 
         var intervals = GetCpuSamplingIntervals(logsCollector.GetAllLogs(), snapshots: true).ToArray();
         Assert.NotEmpty(intervals);
@@ -294,7 +403,7 @@ public class ContinuousProfilerTests : TestHelper
         var lastAppliedConfigHash = ByteString.Empty;
         var effectiveConfigBody = string.Empty;
         var previousLogCount = 0;
-        using var opAmpServer = new MockOpAmpServer(Output, remoteConfiguration: frame =>
+        using var opAmpServer = new MockOpAmpServer(Output, configureRemoteConfigResponse: (frame, response) =>
         {
             if (frame.RemoteConfigStatus?.Status == RemoteConfigStatuses.Applied)
             {
@@ -318,32 +427,17 @@ public class ContinuousProfilerTests : TestHelper
                 }
             }
 
-            return configurations[Math.Min(completedConfigurations, configurations.Length - 1)].Config;
+            response.RemoteConfig = configurations[Math.Min(completedConfigurations, configurations.Length - 1)].Config;
         });
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_SERVER_URL", $"http://localhost:{opAmpServer.Port}/v1/opamp");
         opAmpServer.Expect(
             _ => Volatile.Read(ref completedConfigurations) == configurations.Length,
             "Remote memory enable, limit update, and disable are applied, exported, and reported");
 
-        using var process = StartTestApplication();
-        Assert.NotNull(process);
-        using var helper = new ProcessHelper(process);
-        try
-        {
-            opAmpServer.AssertExpectations(TimeSpan.FromTicks(configurations.Length * TestTimeout.Expectation.Ticks));
-            Assert.False(process.HasExited, "The application exited before all remote memory transitions completed.");
-        }
-        finally
-        {
-            if (!process.HasExited)
-            {
-                process.Kill();
-            }
-
-            Assert.True(process.WaitForExit((int)TestTimeout.ProcessExit.TotalMilliseconds));
-            helper.Drain(TimeSpan.FromSeconds(5));
-            Output.WriteResult(helper);
-        }
+        RunUntilOpAmpExpectationsMet(
+            opAmpServer,
+            "The application exited before all remote memory transitions completed.",
+            TimeSpan.FromTicks(configurations.Length * TestTimeout.Expectation.Ticks));
 
         var logsData = logsCollector.GetAllLogs();
         Assert.NotEmpty(logsData);
@@ -520,15 +614,45 @@ public class ContinuousProfilerTests : TestHelper
         return CreateRemoteConfiguration(hash, yaml);
     }
 
-    private static AgentRemoteConfig CreateRemoteCpuConfiguration(bool enabled, byte hash, uint samplingInterval = 10000)
+    private static AgentRemoteConfig CreateRemoteCpuConfiguration(
+        bool enabled,
+        byte hash,
+        uint samplingInterval = 10000,
+        string contentType = RemoteConfigContentType)
     {
         var yaml = enabled
             ? $"distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: {samplingInterval}\n"
             : "distribution:\n  splunk:\n    profiling: {}\n";
-        return CreateRemoteConfiguration(hash, yaml);
+        return CreateRemoteConfiguration(hash, yaml, contentType);
     }
 
-    private static AgentRemoteConfig CreateRemoteConfiguration(byte hash, string yaml)
+    private static bool ReportsEffectiveCpuProfiling(AgentToServer frame, uint samplingInterval)
+    {
+        if (frame.EffectiveConfig?.ConfigMap?.ConfigMap.TryGetValue("environment", out var file) != true)
+        {
+            return false;
+        }
+
+        var settings = file.Body.ToStringUtf8().Split('\n');
+        return settings.Contains("SPLUNK_PROFILER_ENABLED=true")
+            && settings.Contains(FormattableString.Invariant($"SPLUNK_PROFILER_CALL_STACK_INTERVAL={samplingInterval}"));
+    }
+
+    private static bool ReportsRemoteConfigFailure(AgentToServer frame, ByteString configHash)
+    {
+        if (frame.RemoteConfigStatus is not { } status ||
+            !status.LastRemoteConfigHash.Equals(configHash) ||
+            status.Status == RemoteConfigStatuses.Applying)
+        {
+            return false;
+        }
+
+        Assert.Equal(RemoteConfigStatuses.Failed, status.Status);
+        Assert.Contains($"Unsupported content type '{UnsupportedRemoteConfigContentType}'", status.ErrorMessage, StringComparison.Ordinal);
+        return true;
+    }
+
+    private static AgentRemoteConfig CreateRemoteConfiguration(byte hash, string yaml, string contentType = RemoteConfigContentType)
     {
         var configuration = new AgentRemoteConfig
         {
@@ -537,7 +661,7 @@ public class ContinuousProfilerTests : TestHelper
         };
         configuration.Config.ConfigMap.Add("splunk.remote.config", new AgentConfigFile
         {
-            ContentType = "application/yaml",
+            ContentType = contentType,
             Body = ByteString.CopyFromUtf8(yaml)
         });
         return configuration;
@@ -552,6 +676,41 @@ public class ContinuousProfilerTests : TestHelper
         };
 
         return stackTrace;
+    }
+
+    private void ConfigureRemoteConfigTestApplication()
+    {
+        EnableBytecodeInstrumentation();
+        SetEnvironmentVariable("SPLUNK_PROFILER_ENABLED", "false");
+        SetEnvironmentVariable("SPLUNK_OPAMP_REMOTE_CONFIG", "true");
+        SetEnvironmentVariable("OTEL_DOTNET_AUTO_OPAMP_ENABLED", "true");
+        SetEnvironmentVariable("LONG_RUNNING", "true");
+    }
+
+    private void RunUntilOpAmpExpectationsMet(
+        MockOpAmpServer opAmpServer,
+        string earlyExitMessage,
+        TimeSpan? timeout = null)
+    {
+        using var process = StartTestApplication();
+        Assert.NotNull(process);
+        using var helper = new ProcessHelper(process);
+        try
+        {
+            opAmpServer.AssertExpectations(timeout);
+            Assert.False(process.HasExited, earlyExitMessage);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill();
+            }
+
+            Assert.True(process.WaitForExit((int)TestTimeout.ProcessExit.TotalMilliseconds));
+            helper.Drain(TimeSpan.FromSeconds(5));
+            Output.WriteResult(helper);
+        }
     }
 
     private async Task DumpLogRecords(ExportLogsServiceRequest[] logsData)

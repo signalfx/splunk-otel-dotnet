@@ -93,9 +93,9 @@ internal static class ProfilerRuntimeConfiguration
         }
     }
 
-    public static void Apply(YamlRoot? configuration)
+    public static bool Apply(YamlRoot? configuration)
     {
-        Apply(configuration, NativeContinuousProfilerConfigurator.Configure);
+        return Apply(configuration, NativeContinuousProfilerConfigurator.Configure);
     }
 
     public static EffectiveProfilerState GetEffectiveProfilerState()
@@ -119,14 +119,20 @@ internal static class ProfilerRuntimeConfiguration
         }
     }
 
-    internal static void Apply(YamlRoot? configuration, Action<PluginSettings, ProfilerRemoteConfigState> configureNative)
+    internal static bool Apply(YamlRoot? configuration, Func<PluginSettings, ProfilerRemoteConfigState, bool> configureNative)
     {
         lock (Sync)
         {
             var startupSettings = GetStartupSettings();
+            var previous = GetState();
             var next = ProfilerRemoteConfigState.FromRemoteConfiguration(configuration, startupSettings);
-            configureNative(startupSettings, next);
+            var nativeChanged = configureNative(startupSettings, next);
             Volatile.Write(ref _state, next);
+
+            // Environment reports include the selection rate even when Callgraphs are disabled.
+            var selectionRateChanged = previous.SnapshotsSelectionRate != next.SnapshotsSelectionRate &&
+                (startupSettings.FileBasedConfigFileName == null || next.SnapshotsEnabled);
+            return nativeChanged || selectionRateChanged;
         }
     }
 

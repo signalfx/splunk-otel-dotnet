@@ -55,6 +55,11 @@ internal static class ConfigurationKeys
             /// Configuration key for enabling OpAMP remote configuration.
             /// </summary>
             public const string RemoteConfig = "SPLUNK_OPAMP_REMOTE_CONFIG";
+
+            /// <summary>
+            /// Configuration key for the remote configuration throttle interval in milliseconds.
+            /// </summary>
+            public const string RemoteConfigThrottleInterval = "SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL";
         }
 
         public static class AlwaysOnProfiler
