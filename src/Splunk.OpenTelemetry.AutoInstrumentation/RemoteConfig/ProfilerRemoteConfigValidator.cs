@@ -36,15 +36,10 @@ internal static class ProfilerRemoteConfigValidator
                 return $"always_on.cpu_profiler.sampling_interval must be between {Constants.MinCpuSamplingIntervalMs} and {uint.MaxValue} ms.";
             }
 
-            if (callgraphs is { SamplingInterval: var snapshotInterval })
+            if (callgraphs is { SamplingInterval: var snapshotInterval } &&
+                (cpuInterval <= snapshotInterval || cpuInterval % snapshotInterval != 0))
             {
-                var alignedCpuInterval = PluginSettingsHelper.GetFinalContinuousSamplingInterval(
-                    cpuInterval, snapshotsEnabled: true, snapshotsSamplingInterval: snapshotInterval, logAdjustment: false);
-                if (alignedCpuInterval != cpuInterval)
-                {
-                    return $"always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval ({snapshotInterval} ms) and at least twice as long. "
-                        + $"The aligned interval for {cpuInterval} ms is {alignedCpuInterval} ms.";
-                }
+                return $"always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval ({snapshotInterval} ms) and at least twice as long.";
             }
         }
 

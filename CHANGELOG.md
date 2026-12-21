@@ -17,10 +17,10 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - Updated to [OpenTelemetry .NET Auto Instrumentation v1.21.0](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/releases/tag/v1.21.0).
 - OpAMP validates the CPU and Callgraph sampling intervals, memory sample limit,
   and Callgraph selection probability before applying a profiling update. When
-  both profilers are enabled, the explicit CPU interval must be a multiple of
-  the Callgraph interval in the payload and at least twice as long. The agent
-  aligns the default CPU interval when omitted. For invalid updates the agent
-  logs the reason, reports `Failed`, and keeps the active configuration.
+  both profilers are enabled, the CPU interval must be a multiple of the
+  Callgraph interval in the payload and at least twice as long. For invalid
+  updates, the agent logs the reason, reports `Failed`, and keeps the active
+  configuration.
 
 ### Deprecated
 

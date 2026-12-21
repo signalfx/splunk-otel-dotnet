@@ -80,17 +80,12 @@ internal sealed class ProfilerRemoteConfigState
         var cpuProfiler = profiling?.AlwaysOn?.CpuProfiler;
         var callgraphs = profiling?.Callgraphs;
         var snapshotsSamplingInterval = callgraphs?.SamplingInterval ?? Constants.DefaultSnapshotSamplingIntervalMs;
-        var cpuSamplingInterval = cpuProfiler?.SamplingInterval ?? PluginSettingsHelper.GetFinalContinuousSamplingInterval(
-            Constants.DefaultSamplingInterval,
-            snapshotsEnabled: cpuProfiler != null && callgraphs != null,
-            snapshotsSamplingInterval,
-            logAdjustment: false);
 #if NET
         var memoryProfiler = profiling?.AlwaysOn?.MemoryProfiler;
 #endif
         return new ProfilerRemoteConfigState(
             cpuProfiler != null,
-            cpuSamplingInterval,
+            cpuProfiler?.SamplingInterval ?? Constants.DefaultSamplingInterval,
             callgraphs != null,
             snapshotsSamplingInterval,
             callgraphs?.SelectionProbability ?? Constants.DefaultSnapshotSelectionRate,

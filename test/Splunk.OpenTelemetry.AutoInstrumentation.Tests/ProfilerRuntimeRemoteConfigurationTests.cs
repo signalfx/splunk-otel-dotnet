@@ -155,7 +155,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
     [InlineData(300u, 9900u)]
     [InlineData(6000u, 12000u)]
     [InlineData((uint)int.MaxValue, 4294967294u)]
-    public void Apply_AcceptsAlignedCpuAndSnapshotIntervals(
+    public void Apply_AcceptsCompatibleCpuAndSnapshotIntervals(
         uint snapshotSamplingInterval,
         uint cpuSamplingInterval)
     {
@@ -415,17 +415,17 @@ public class ProfilerRuntimeRemoteConfigurationTests
     [Theory]
     [InlineData(0u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
     [InlineData(999u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
-    [InlineData(1000u, 100u, 0.75, "The aligned interval for 1000 ms is 1040 ms.", 80u)]
-    [InlineData(1000u, 100u, 0.75, "The aligned interval for 1000 ms is 2000 ms.", 1000u)]
-    [InlineData(1234u, 100u, 0.75, "The aligned interval for 1234 ms is 1200 ms.")]
+    [InlineData(1000u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (80 ms) and at least twice as long.", 80u)]
+    [InlineData(1000u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (1000 ms) and at least twice as long.", 1000u)]
+    [InlineData(1234u, 100u, 0.75, "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (40 ms) and at least twice as long.")]
     [InlineData(1200u, 100u, 0.75, "callgraphs.sampling_interval must be between 1 and 2147483647 ms.", 0u)]
     [InlineData(1200u, 100u, 0.75, "callgraphs.sampling_interval must be between 1 and 2147483647 ms.", uint.MaxValue)]
 #if NET
-    [InlineData(1200u, 0u, 0.75, "always_on.memory_profiler.max_memory_samples")]
-    [InlineData(1200u, 201u, 0.75, "always_on.memory_profiler.max_memory_samples")]
+    [InlineData(1200u, 0u, 0.75, "always_on.memory_profiler.max_memory_samples must be between 1 and 200.")]
+    [InlineData(1200u, 201u, 0.75, "always_on.memory_profiler.max_memory_samples must be between 1 and 200.")]
 #endif
-    [InlineData(1200u, 100u, 0.0, "callgraphs.selection_probability")]
-    [InlineData(1200u, 100u, double.NaN, "callgraphs.selection_probability")]
+    [InlineData(1200u, 100u, 0.0, "callgraphs.selection_probability must be greater than 0 and less than or equal to 1.")]
+    [InlineData(1200u, 100u, double.NaN, "callgraphs.selection_probability must be greater than 0 and less than or equal to 1.")]
     public void Apply_RejectsInvalidRemoteSettingsBeforeNativeConfiguration(
         uint cpuInterval,
         uint maxMemorySamples,
@@ -451,7 +451,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         var exception = Assert.Throws<ProfilerRemoteConfigState.ValidationException>(() =>
             ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => Assert.Fail("Invalid configuration reached native apply.")));
 
-        Assert.Contains(expectedError, exception.Message, StringComparison.Ordinal);
+        Assert.Equal(expectedError, exception.Message);
         Assert.Same(previous, ProfilerRuntimeConfiguration.Current);
     }
 

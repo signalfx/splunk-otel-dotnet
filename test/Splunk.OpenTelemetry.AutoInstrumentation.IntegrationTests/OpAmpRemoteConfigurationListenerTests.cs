@@ -41,8 +41,8 @@ public class OpAmpRemoteConfigurationListenerTests
     [InlineData(CpuProfilerYaml + "          sampling_interval: 0\n", "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: 999\n", "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: 4294967296\n", "Line: 6, Col: 30")]
-    [InlineData(CpuProfilerYaml + "          sampling_interval: 1000\n      callgraphs:\n        sampling_interval: 80\n", "The aligned interval for 1000 ms is 1040 ms.")]
-    [InlineData(CpuProfilerYaml + "      callgraphs:\n        sampling_interval: 300\n", "The aligned interval for 10000 ms is 9900 ms.")]
+    [InlineData(CpuProfilerYaml + "          sampling_interval: 1000\n      callgraphs:\n        sampling_interval: 80\n", "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (80 ms) and at least twice as long.")]
+    [InlineData(CpuProfilerYaml + "      callgraphs:\n        sampling_interval: 300\n", "always_on.cpu_profiler.sampling_interval must be a multiple of callgraphs.sampling_interval (300 ms) and at least twice as long.")]
     [InlineData(MemoryProfilerYaml + "          max_memory_samples: -1\n", "Line: 8, Col: 31")]
     [InlineData(MemoryProfilerYaml + "          max_memory_samples: 0\n")]
     [InlineData(MemoryProfilerYaml + "          max_memory_samples: 201\n")]
@@ -89,7 +89,7 @@ public class OpAmpRemoteConfigurationListenerTests
                 return RemoteConfiguration.ParseYaml(yaml);
             });
 
-        const string InitialYaml = CpuProfilerYaml + "          sampling_interval: 2000\n";
+        const string InitialYaml = CpuProfilerYaml + "          sampling_interval: 2000\n      callgraphs:\n        sampling_interval: 100\n";
         listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(InitialYaml));
         Assert.Equal(RemoteConfigStatusCode.Applied, reports.Last().Status);
         var previous = ProfilerRuntimeConfiguration.Current;
