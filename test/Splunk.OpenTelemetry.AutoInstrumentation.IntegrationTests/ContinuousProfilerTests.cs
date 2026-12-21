@@ -406,6 +406,7 @@ public class ContinuousProfilerTests : TestHelper
     public async Task SubmitThreadSamples(bool isFileBased)
     {
         EnableBytecodeInstrumentation();
+        SetEnvironmentVariable("SPLUNK_PROFILER_CALL_STACK_INTERVAL", "1000");
         if (isFileBased)
         {
             EnableFileBasedConfig("configCpuProfiller.yaml");
@@ -413,7 +414,6 @@ public class ContinuousProfilerTests : TestHelper
         else
         {
             SetEnvironmentVariable("SPLUNK_PROFILER_ENABLED", "true");
-            SetEnvironmentVariable("SPLUNK_PROFILER_CALL_STACK_INTERVAL", "1000");
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES", "TestApplication.ContinuousProfiler");
         }
 
