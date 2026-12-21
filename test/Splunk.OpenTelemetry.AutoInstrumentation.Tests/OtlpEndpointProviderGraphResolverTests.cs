@@ -72,6 +72,21 @@ public class OtlpEndpointProviderGraphResolverTests
     }
 
     [Fact]
+    public void ResolveTraceEndpoints_KeepsBatchForSingleItemBatchesWithAProcessorTimeout()
+    {
+        using var provider = global::OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddProcessor(new BatchActivityExportProcessor(
+                new OtlpTraceExporter(CreateHttpOptions("http://collector:4318/custom-traces")),
+                exporterTimeoutMilliseconds: 30000,
+                maxExportBatchSize: 1))
+            .Build();
+
+        Assert.Equal(
+            [EffectiveOtlpEndpoint.Http("http://collector:4318/custom-traces")],
+            OtlpEndpointProviderGraphResolver.ResolveTraceEndpoints(provider));
+    }
+
+    [Fact]
     public void ResolveTraceEndpoints_ReturnsEmpty_WhenNoOtlpExporterIsConfigured()
     {
         using var provider = global::OpenTelemetry.Sdk.CreateTracerProviderBuilder().Build();

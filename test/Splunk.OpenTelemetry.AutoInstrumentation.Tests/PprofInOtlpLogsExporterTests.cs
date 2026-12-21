@@ -15,7 +15,9 @@
 // </copyright>
 #if NET
 
+using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Text;
 using Splunk.OpenTelemetry.AutoInstrumentation.ContinuousProfiler;
 using Splunk.OpenTelemetry.AutoInstrumentation.Pprof.Proto.Profile;
 using Splunk.OpenTelemetry.AutoInstrumentation.Proto.Logs.V1;
@@ -25,76 +27,82 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.Tests
 {
     public class PprofInOtlpLogsExporterTests
     {
-        [Fact]
-        public void WhenThreadIsSelectedForFrequentSampling_ItsSampleIsExportedAsBothContinuousAndSnapshot()
+        [Theory]
+        [InlineData(1000u)]
+        [InlineData(2500u)]
+        public void CpuSamplesUseTheContinuousProfilerInterval(uint samplingInterval)
         {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write((byte)0x01); // CPU batch start
+            writer.Write(BinaryPrimitives.ReverseEndianness(2)); // CPU buffer version
+            writer.Write(BinaryPrimitives.ReverseEndianness(100L)); // capture time
+            writer.Write((byte)0x02); // CPU sample
+            WriteThreadSample(writer);
+            writer.Write((byte)0x06); // CPU batch end
+
             var testExporter = new TestSampleExporter();
-            List<ThreadSample>? threadSamples = [
-                new ThreadSample(new ThreadSample.Time(100), 1, 1, 1, "sample_thread_1", 0, false) { Frames = { "frame1", "frame2" } },
-                new ThreadSample(new ThreadSample.Time(100), 2, 2, 2, "sample_thread_2", 1, true) { Frames = { "frame3" } }
-            ];
-            var exporter = new PprofInOtlpLogsExporter(new SampleProcessor(), testExporter, new NativeFormatParser(true));
+            var exporter = new PprofInOtlpLogsExporter(new SampleProcessor(), testExporter, new NativeFormatParser());
+            exporter.ExportThreadSamples(stream.ToArray(), (int)stream.Length, samplingInterval, CancellationToken.None);
 
-            exporter.ExportThreadSamplesCore(threadSamples, 1000, CancellationToken.None);
-
-            var exportedRecords = testExporter.Records;
-            Assert.Equal(2, exportedRecords.Count);
-
-            var sampleForThreadNotSelectedForSnapshots = exportedRecords[0];
-
+            var record = Assert.Single(testExporter.Records);
             // For continuous profiling samples, `profiling.instrumentation.source` attribute can be omitted.
-            Assert.DoesNotContain(sampleForThreadNotSelectedForSnapshots.Attributes, kv => kv.Key == "profiling.instrumentation.source");
-            Assert.Contains(sampleForThreadNotSelectedForSnapshots.Attributes, kv => kv.Key == "profiling.data.total.frame.count" && kv.Value.IntValue == 3);
-
-            // For snapshot samples, `profiling.instrumentation.source` attribute is required to have value of `snapshot`.
-            var threadSampleForThreadSelectedForSnapshots = exportedRecords[1];
-            Assert.Contains(threadSampleForThreadSelectedForSnapshots.Attributes, kv => kv.Key == "profiling.instrumentation.source" && kv.Value.StringValue == "snapshot");
-            Assert.Contains(threadSampleForThreadSelectedForSnapshots.Attributes, kv => kv.Key == "profiling.data.total.frame.count" && kv.Value.IntValue == 1);
+            Assert.DoesNotContain(record.Attributes, kv => kv.Key == "profiling.instrumentation.source");
+            Assert.Equal(new long[] { samplingInterval }, ReadPeriods(record));
         }
 
         [Fact]
-        public void WhenThreadIsNotSelectedForFrequentSampling_ItsSampleIsExportedAsContinuous()
+        public void SelectedThreadSamplesUseTheIntervalFromEachNativeBatch()
         {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            WriteSelectiveBatch(writer, 40, 100);
+            WriteSelectiveBatch(writer, 40, 140);
+            WriteSelectiveBatch(writer, 80, 220);
+
             var testExporter = new TestSampleExporter();
-            List<ThreadSample>? threadSamples = [
-                new ThreadSample(new ThreadSample.Time(100), 1, 1, 1, "sample_thread_1", 0, false),
-                new ThreadSample(new ThreadSample.Time(100), 2, 2, 2, "sample_thread_2", 1, false)
-            ];
-            var exporter = new PprofInOtlpLogsExporter(new SampleProcessor(), testExporter, new NativeFormatParser(true));
-            exporter.ExportThreadSamplesCore(threadSamples, 1000, CancellationToken.None);
+            var exporter = new PprofInOtlpLogsExporter(new SampleProcessor(), testExporter, new NativeFormatParser());
+            exporter.ExportSelectedThreadSamples(stream.ToArray(), (int)stream.Length, CancellationToken.None);
 
-            var exportedRecords = testExporter.Records;
-            Assert.Single(exportedRecords);
-
-            // For continuous profiling samples, `profiling.instrumentation.source` attribute can be omitted.
-            Assert.All(exportedRecords, lr => Assert.DoesNotContain(lr.Attributes, kv => kv.Key == "profiling.instrumentation.source"));
+            Assert.Collection(
+                testExporter.Records,
+                record => Assert.Equal(new long[] { 40, 40 }, ReadPeriods(record)),
+                record => Assert.Equal(new long[] { 80 }, ReadPeriods(record)));
+            Assert.All(testExporter.Records, record =>
+                Assert.Contains(record.Attributes, kv => kv.Key == "profiling.instrumentation.source" && kv.Value.StringValue == "snapshot"));
         }
 
-        [Fact]
-        public void CpuPeriodsComeFromEachBatchAndDoNotChangeSnapshotPeriods()
+        private static void WriteSelectiveBatch(BinaryWriter writer, int samplingInterval, long timestamp)
         {
-            var testExporter = new TestSampleExporter();
-            var processor = new SampleProcessor { SelectedSamplingPeriod = 40 };
-            var exporter = new PprofInOtlpLogsExporter(processor, testExporter, new NativeFormatParser(true));
-            List<ThreadSample> samples =
-            [
-                new ThreadSample(new ThreadSample.Time(100), 1, 1, 1, "selected", 1, true) { Frames = { "frame" } }
-            ];
-
-            exporter.ExportThreadSamplesCore(samples, 1000, CancellationToken.None);
-            exporter.ExportThreadSamplesCore(samples, 2500, CancellationToken.None);
-            exporter.ExportThreadSamplesCore(samples, 1000, CancellationToken.None);
-
-            var periods = testExporter.Records.Select(ReadProfile).Select(profile =>
-                Assert.Single(Assert.Single(profile.Samples).Labels, label => profile.StringTables[(int)label.Key] == "source.event.period").Num).ToArray();
-            Assert.Equal(new long[] { 1000, 40, 2500, 40, 1000, 40 }, periods);
+            writer.Write((byte)0x0A); // selective batch start
+            writer.Write(BinaryPrimitives.ReverseEndianness(1)); // selective buffer version
+            writer.Write(BinaryPrimitives.ReverseEndianness(samplingInterval));
+            writer.Write((byte)0x09); // selective sample
+            writer.Write(BinaryPrimitives.ReverseEndianness(timestamp));
+            WriteThreadSample(writer);
+            writer.Write((byte)0x0B); // selective batch end
         }
 
-        private static Profile ReadProfile(LogRecord record)
+        private static void WriteThreadSample(BinaryWriter writer)
+        {
+            writer.Write(BinaryPrimitives.ReverseEndianness((short)6));
+            writer.Write(Encoding.Unicode.GetBytes("thread"));
+            writer.Write(0L); // trace ID high bits
+            writer.Write(0L); // trace ID low bits
+            writer.Write(0L); // span ID
+            writer.Write(BinaryPrimitives.ReverseEndianness((short)-1)); // new frame
+            writer.Write(BinaryPrimitives.ReverseEndianness((short)5));
+            writer.Write(Encoding.Unicode.GetBytes("frame"));
+            writer.Write((short)0); // end of stack
+        }
+
+        private static long[] ReadPeriods(LogRecord record)
         {
             using var stream = new MemoryStream(Convert.FromBase64String(record.Body.StringValue));
             using var gzip = new GZipStream(stream, CompressionMode.Decompress);
-            return Serializer.Deserialize<Profile>(gzip);
+            var profile = Serializer.Deserialize<Profile>(gzip);
+            return profile.Samples.Select(sample =>
+                Assert.Single(sample.Labels, label => profile.StringTables[(int)label.Key] == "source.event.period").Num).ToArray();
         }
     }
 }

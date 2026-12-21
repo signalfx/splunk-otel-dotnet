@@ -7,8 +7,12 @@
 
 ## OpenTelemetry configuration
 
-See [OpenTelemetry .NET Auto Instrumentation documentation](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.20.0/docs/config.md)
+See [OpenTelemetry .NET Auto Instrumentation documentation](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.21.0/docs/config.md)
 for configuration details.
+
+With [file-based configuration](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.21.0/docs/file-based-configuration.md#exemplar-filter),
+`meter_provider.exemplar_filter` defaults to `trace_based`. Set it to
+`always_off` to keep the previous behavior.
 
 ## Splunk distribution configuration
 
@@ -24,8 +28,8 @@ documentation.
 
 When running your application, make sure to:
 
-1. Set the [resources](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.20.0/docs/config.md#resources).
-1. Set the environment variables from the table below.
+1. Set the [resources](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.21.0/docs/config.md#resources).
+1. Set the environment variables for your runtime and platform from the table below.
 
 | Environment variable       | .NET version and platform | Value                                                                                       |
 |----------------------------|---------------------------|---------------------------------------------------------------------------------------------|
@@ -46,7 +50,9 @@ When running your application, make sure to:
 | `OTEL_DOTNET_AUTO_HOME`    | All versions              | `$INSTALL_DIR`                                                                              |
 | `OTEL_DOTNET_AUTO_PLUGINS` | All versions              | `Splunk.OpenTelemetry.AutoInstrumentation.Plugin, Splunk.OpenTelemetry.AutoInstrumentation` |
 
-> Some settings can be omitted on .NET. For more information, see the [documentation](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.20.0/docs/config.md#net-clr-profiler).
+> The CLR profiler is required on .NET Framework. On .NET, you can omit the
+> `CORECLR_*` variables when you only need source instrumentation and don't
+> use Splunk profiling or Callgraphs. See the [CLR profiler settings](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.21.0/docs/config.md#net-clr-profiler).
 
 ### Splunk plugin settings
 

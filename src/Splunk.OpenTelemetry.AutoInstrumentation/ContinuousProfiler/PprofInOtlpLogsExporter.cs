@@ -16,7 +16,6 @@
 
 using OpenTelemetry.AutoInstrumentation.PluginApi.ContinuousProfiling;
 using OpenTelemetry.AutoInstrumentation.PluginApi.SelectiveSampling;
-using Splunk.OpenTelemetry.AutoInstrumentation.Logging;
 
 namespace Splunk.OpenTelemetry.AutoInstrumentation.ContinuousProfiler;
 
@@ -37,7 +36,11 @@ internal class PprofInOtlpLogsExporter : IContinuousProfilerExporter, ISelective
     public void ExportThreadSamples(byte[] buffer, int read, uint samplingInterval, CancellationToken cancellationToken)
     {
         var threadSamples = _nativeFormatParser.ParseThreadSamples(buffer, read);
-        ExportThreadSamplesCore(threadSamples, samplingInterval, cancellationToken);
+        var logRecord = SampleProcessor.ProcessThreadSamples(threadSamples, samplingInterval);
+        if (logRecord != null)
+        {
+            _sampleExporter.Export(logRecord, cancellationToken);
+        }
     }
 
     public void ExportAllocationSamples(byte[] buffer, int read, CancellationToken cancellationToken)
@@ -54,50 +57,13 @@ internal class PprofInOtlpLogsExporter : IContinuousProfilerExporter, ISelective
 
     public void ExportSelectedThreadSamples(byte[] buffer, int read, CancellationToken cancellationToken)
     {
-        var allocationSamples = _nativeFormatParser.ParseSelectiveSamplerSamples(buffer, read);
-
-        var logRecord = SampleProcessor.ProcessSnapshots(allocationSamples);
-
-        if (logRecord != null)
+        foreach (var (samplingInterval, samples) in _nativeFormatParser.ParseSelectiveSamplerSamples(buffer, read))
         {
-            _sampleExporter.Export(logRecord, cancellationToken);
-        }
-    }
-
-    // Internal for testing.
-    // Preferably, NativeFormatParser would live in upstream repository, and this method would be called
-    // by the upstream infrastructure, instead of `ExportThreadSamples` method.
-    internal void ExportThreadSamplesCore(List<ThreadSample>? threadSamples, uint samplingInterval, CancellationToken cancellationToken)
-    {
-        if (threadSamples != null)
-        {
-            var logRecord = SampleProcessor.ProcessThreadSamples(threadSamples, samplingInterval);
+            var logRecord = SampleProcessor.ProcessSnapshots(samples, samplingInterval);
             if (logRecord != null)
             {
                 _sampleExporter.Export(logRecord, cancellationToken);
             }
-
-            var snapshots = ExtractSnapshots(threadSamples);
-
-            var snapshotLogRecord = SampleProcessor.ProcessSnapshots(snapshots);
-            if (snapshotLogRecord != null)
-            {
-                _sampleExporter.Export(snapshotLogRecord, cancellationToken);
-            }
         }
-    }
-
-    private static List<ThreadSample> ExtractSnapshots(List<ThreadSample> threadSamples)
-    {
-        var snapshots = new List<ThreadSample>();
-        foreach (var ts in threadSamples)
-        {
-            if (ts.SelectedForFrequentSampling)
-            {
-                snapshots.Add(ts);
-            }
-        }
-
-        return snapshots;
     }
 }

@@ -204,7 +204,7 @@ internal static class OtlpEndpointProviderGraphResolver
     {
         if (pipelineItem is BatchActivityExportProcessor)
         {
-            return EffectiveOtlpPipelineType.Batch;
+            return ResolveBatchPipelineType(pipelineItem);
         }
 
         return pipelineItem is SimpleActivityExportProcessor
@@ -216,12 +216,20 @@ internal static class OtlpEndpointProviderGraphResolver
     {
         if (pipelineItem is BatchLogRecordExportProcessor)
         {
-            return EffectiveOtlpPipelineType.Batch;
+            return ResolveBatchPipelineType(pipelineItem);
         }
 
         return pipelineItem is SimpleLogRecordExportProcessor
             ? EffectiveOtlpPipelineType.Simple
             : null;
+    }
+
+    private static EffectiveOtlpPipelineType ResolveBatchPipelineType(object processor)
+    {
+        // The SDK's OTLP helpers implement Simple with a batch size of one and no processor timeout.
+        var exportsOneAtATime = GetRequiredFieldValue(processor, "MaxExportBatchSize") is 1 &&
+            GetRequiredFieldValue(processor, "ExporterTimeoutMilliseconds") is 0;
+        return exportsOneAtATime ? EffectiveOtlpPipelineType.Simple : EffectiveOtlpPipelineType.Batch;
     }
 
     private static EffectiveOtlpPipelineType? ResolveMetricPipelineType(object pipelineItem)
