@@ -20,6 +20,7 @@ using OpenTelemetry.Exporter;
 using OpenTelemetry.Trace;
 using Splunk.OpenTelemetry.AutoInstrumentation.Configuration;
 using Splunk.OpenTelemetry.AutoInstrumentation.EffectiveConfig;
+using Splunk.OpenTelemetry.AutoInstrumentation.EffectiveConfig.Serialization;
 
 namespace Splunk.OpenTelemetry.AutoInstrumentation.Tests;
 
@@ -65,6 +66,44 @@ public class EffectiveConfigRecorderTests
                 EffectiveOtlpEndpoint.Http(endpoint, EffectiveOtlpPipelineType.Simple)
             ],
             recorder.CreateSnapshot(EffectiveProfilerState.None).TraceEndpoints);
+    }
+
+    [Fact]
+    public void CaptureTraceEndpoints_MatchesConfiguredKindBeforeRedactingEndpoint()
+    {
+        const string endpoint = "https://traces-collector:4318/v1/traces";
+        const string batchEndpoint = endpoint + "?route=other-plugin";
+        const string simpleEndpoint = endpoint + "?route=configured-simple";
+        var recorder = CreateRecorder(() => null);
+        using var provider = global::OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddOtlpExporter(options =>
+            {
+                options.Endpoint = new Uri(batchEndpoint);
+                options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                options.ExportProcessorType = ExportProcessorType.Batch;
+            })
+            .AddOtlpExporter(options =>
+            {
+                options.Endpoint = new Uri(simpleEndpoint);
+                options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                options.ExportProcessorType = ExportProcessorType.Simple;
+                recorder.CaptureTraceExporterOptions(options);
+            })
+            .Build();
+
+        recorder.CaptureTraceEndpoints(provider);
+
+        var snapshot = recorder.CreateSnapshot(EffectiveProfilerState.None);
+        Assert.Equal(
+            [
+                EffectiveOtlpEndpoint.Http(batchEndpoint, EffectiveOtlpPipelineType.Batch),
+                EffectiveOtlpEndpoint.Http(simpleEndpoint, EffectiveOtlpPipelineType.Simple)
+            ],
+            snapshot.TraceEndpoints);
+        Assert.Collection(
+            EffectiveYamlConfig.Create(snapshot).TracerProvider!.Processors,
+            processor => Assert.Equal(endpoint, processor.Batch?.Exporter.OtlpHttp?.Endpoint),
+            processor => Assert.Equal(endpoint, processor.Simple?.Exporter.OtlpHttp?.Endpoint));
     }
 
     [Fact]

@@ -78,7 +78,7 @@ internal static class OtlpEndpointProviderGraphResolver
         }
 
         var configuredByDestination = configuredEndpoints.ToLookup(GetDestination);
-        var kindsByDestination = new Dictionary<(EffectiveOtlpExporterType, string), Queue<EffectiveOtlpPipelineType>>();
+        var kindsByDestination = new Dictionary<EffectiveOtlpEndpoint, Queue<EffectiveOtlpPipelineType>>();
         foreach (var destination in endpoints.GroupBy(GetDestination))
         {
             var configured = configuredByDestination[destination.Key];
@@ -94,14 +94,15 @@ internal static class OtlpEndpointProviderGraphResolver
         {
             if (kindsByDestination.TryGetValue(GetDestination(endpoint), out var kinds))
             {
-                return new EffectiveOtlpEndpoint(endpoint.Endpoint, endpoint.ExporterType, kinds.Dequeue());
+                return endpoint.WithPipelineType(kinds.Dequeue());
             }
 
             return endpoint;
         }).ToArray();
 
-        static (EffectiveOtlpExporterType, string) GetDestination(EffectiveOtlpEndpoint endpoint) =>
-            (endpoint.ExporterType, endpoint.Endpoint);
+        // Normalize the processor kind so equality compares the protocol and full endpoint URI.
+        static EffectiveOtlpEndpoint GetDestination(EffectiveOtlpEndpoint endpoint) =>
+            endpoint.WithPipelineType(EffectiveOtlpPipelineType.Batch);
     }
 
     private static IReadOnlyList<EffectiveOtlpEndpoint> ResolveEndpointsFromPipeline(
