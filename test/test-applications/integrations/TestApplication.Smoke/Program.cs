@@ -42,6 +42,14 @@ public class Program
             return;
         }
 
+        if (args.Length == 1 && args[0] == "--logs-only")
+        {
+            EmitLogs(logger);
+            // The test closes stdin after the mock collector responds.
+            Console.ReadLine();
+            return;
+        }
+
         if (args.Length != 2)
         {
             throw new InvalidOperationException("Missing arguments. Provide server port with --test-server-port <test-server-port>.");

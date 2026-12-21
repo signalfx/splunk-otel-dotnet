@@ -161,7 +161,7 @@ internal class PluginSettings
 
     public bool CpuProfilerEnabled { get; }
 
-    public uint CpuProfilerCallStackInterval { get; }
+    public uint CpuProfilerCallStackInterval { get; } = Constants.DefaultSamplingInterval;
 
 #if NET
     public uint MemoryProfilerMaxMemorySamplesPerMinute { get; }
