@@ -155,9 +155,9 @@ public class ProfilerRuntimeRemoteConfigurationTests
     [InlineData(300u, 9900u)]
     [InlineData(6000u, 12000u)]
     [InlineData((uint)int.MaxValue, 4294967294u)]
-    public void Apply_AlignsDefaultCpuIntervalWithRemoteSnapshotInterval(
+    public void Apply_AcceptsAlignedCpuAndSnapshotIntervals(
         uint snapshotSamplingInterval,
-        uint expectedCpuSamplingInterval)
+        uint cpuSamplingInterval)
     {
         ProfilerRuntimeConfiguration.Initialize(
             CreateSettings(
@@ -173,11 +173,11 @@ public class ProfilerRuntimeRemoteConfigurationTests
                 new ProfilerConfiguration
                 {
                     Callgraphs = new CallGraphsConfiguration { SamplingInterval = snapshotSamplingInterval },
-                    AlwaysOn = new AlwaysOn { CpuProfiler = new CpuProfiler() }
+                    AlwaysOn = new AlwaysOn { CpuProfiler = new CpuProfiler { SamplingInterval = cpuSamplingInterval } }
                 }));
 
         Assert.True(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
-        Assert.Equal(expectedCpuSamplingInterval, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
+        Assert.Equal(cpuSamplingInterval, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
         Assert.Equal(snapshotSamplingInterval, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
     }
 

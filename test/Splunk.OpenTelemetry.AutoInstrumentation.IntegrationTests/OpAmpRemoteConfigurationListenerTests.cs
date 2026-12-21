@@ -36,12 +36,13 @@ public class OpAmpRemoteConfigurationListenerTests
     [Theory]
     [InlineData("distribution: [")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: invalid\n", "Line: 6, Col: 30")]
+    [InlineData(CpuProfilerYaml + "          sampling_interval: null\n", "Line: 6, Col: 30")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: -1\n", "Line: 6, Col: 30")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: 0\n", "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: 999\n", "always_on.cpu_profiler.sampling_interval must be between 1000 and 4294967295 ms.")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: 4294967296\n", "Line: 6, Col: 30")]
     [InlineData(CpuProfilerYaml + "          sampling_interval: 1000\n      callgraphs:\n        sampling_interval: 80\n", "The aligned interval for 1000 ms is 1040 ms.")]
-    [InlineData(CpuProfilerYaml + "          sampling_interval: 10000\n      callgraphs:\n        sampling_interval: 300\n", "The aligned interval for 10000 ms is 9900 ms.")]
+    [InlineData(CpuProfilerYaml + "      callgraphs:\n        sampling_interval: 300\n", "The aligned interval for 10000 ms is 9900 ms.")]
     [InlineData(MemoryProfilerYaml + "          max_memory_samples: -1\n", "Line: 8, Col: 31")]
     [InlineData(MemoryProfilerYaml + "          max_memory_samples: 0\n")]
     [InlineData(MemoryProfilerYaml + "          max_memory_samples: 201\n")]
@@ -126,8 +127,8 @@ public class OpAmpRemoteConfigurationListenerTests
     [InlineData("callgraphs:", 40u, 10000u, 0.01)]
     [InlineData("callgraphs: {}", 40u, 10000u, 0.01)]
     [InlineData("callgraphs:\n        sampling_interval: 80\n        selection_probability: 0.75", 80u, 10000u, 0.75)]
-    [InlineData("callgraphs:\n        sampling_interval: 300", 300u, 9900u, 0.01)]
-    [InlineData("callgraphs:\n        sampling_interval: 6000", 6000u, 12000u, 0.01, "          sampling_interval: null\n")]
+    [InlineData("callgraphs:\n        sampling_interval: 300", 300u, 9900u, 0.01, "          sampling_interval: 9900\n")]
+    [InlineData("callgraphs:\n        sampling_interval: 6000", 6000u, 12000u, 0.01, "          sampling_interval: 12000\n")]
     public void CallgraphsUseFileBasedYamlParserAndApplySamplingIntervals(
         string callgraphs,
         uint expectedSnapshotInterval,
