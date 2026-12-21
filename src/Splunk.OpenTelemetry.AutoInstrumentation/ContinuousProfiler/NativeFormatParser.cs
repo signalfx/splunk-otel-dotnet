@@ -20,46 +20,17 @@ using Splunk.OpenTelemetry.AutoInstrumentation.Logging;
 namespace Splunk.OpenTelemetry.AutoInstrumentation.ContinuousProfiler;
 
 /// <summary>
-/// Parser the native code's pause-time-optimized format.
+/// Parses the native profiler's sample buffers.
 /// </summary>
 internal class NativeFormatParser
 {
     private const string BackgroundThreadName = "OpenTelemetry Continuous Profiler Thread"; // has to be in sync with upstream
+    private const int CpuSamplesBufferVersion = 2;
+    private const int SelectiveSamplesBufferVersion = 1;
 
     private static readonly ILogger Log = new Logger();
 
     private static readonly UnicodeEncoding UnicodeEncoding = new();
-    private readonly bool _snapshotsEnabled;
-    private readonly Func<bool>? _snapshotsEnabledResolver;
-
-    public NativeFormatParser(bool snapshotsEnabled)
-    {
-        _snapshotsEnabled = snapshotsEnabled;
-    }
-
-    public NativeFormatParser(Func<bool> snapshotsEnabledResolver)
-    {
-        _snapshotsEnabledResolver = snapshotsEnabledResolver;
-    }
-
-    /// <summary>
-    /// Parses the thread sample batch.
-    /// </summary>
-    /// <param name="buffer">byte array containing native thread samples format data</param>
-    /// <param name="read">how much of the buffer is actually used</param>
-    public List<ThreadSample>? ParseThreadSamples(byte[] buffer, int read)
-    {
-        var snapshotsEnabled = _snapshotsEnabledResolver?.Invoke() ?? _snapshotsEnabled;
-        if (_snapshotsEnabledResolver == null)
-        {
-            return ParseThreadSamples(buffer, read, snapshotsEnabled, logErrors: true);
-        }
-
-        // Version 1 CPU batches include an extra byte only while selective sampling is enabled.
-        // A queued batch may have been captured before the latest runtime configuration change.
-        return ParseThreadSamples(buffer, read, snapshotsEnabled, logErrors: false)
-            ?? ParseThreadSamples(buffer, read, !snapshotsEnabled, logErrors: true);
-    }
 
 #if NET
     /// <summary>
@@ -94,8 +65,7 @@ internal class NativeFormatParser
                         traceIdHigh: traceIdHigh,
                         traceIdLow: traceIdLow,
                         threadName: threadName,
-                        threadIndex: 0u,
-                        false);
+                        threadIndex: 0u);
 
                     var code = ReadShort(buffer, ref position);
 
@@ -131,9 +101,11 @@ internal class NativeFormatParser
     }
 #endif
 
-    public List<ThreadSample> ParseSelectiveSamplerSamples(byte[] buffer, int read)
+    public List<(uint SamplingInterval, List<ThreadSample> Samples)> ParseSelectiveSamplerSamples(byte[] buffer, int read)
     {
-        var selectiveSamplerSamples = new List<ThreadSample>();
+        var batches = new List<(uint SamplingInterval, List<ThreadSample> Samples)>();
+        List<ThreadSample>? samples = null;
+        uint samplingInterval = 0;
         var position = 0;
 
         uint threadIndex = 0;
@@ -148,10 +120,24 @@ internal class NativeFormatParser
 
                 if (operationCode == OpCodes.SelectiveSampleBatchStart)
                 {
+                    if (ReadInt(buffer, ref position) != SelectiveSamplesBufferVersion)
+                    {
+                        break;
+                    }
+
+                    // Coalesce consecutive batches captured at the same interval.
+                    var batchSamplingInterval = (uint)ReadInt(buffer, ref position);
+                    if (samples == null || batchSamplingInterval != samplingInterval)
+                    {
+                        samplingInterval = batchSamplingInterval;
+                        samples = [];
+                        batches.Add((samplingInterval, samples));
+                    }
+
                     // each batch has independently coded strings
                     codeDictionary.Clear();
                 }
-                else if (operationCode == OpCodes.SelectiveSample)
+                else if (operationCode == OpCodes.SelectiveSample && samples != null)
                 {
                     var timestampMillis = ReadInt64(buffer, ref position);
                     var threadName = ReadString(buffer, ref position);
@@ -165,13 +151,12 @@ internal class NativeFormatParser
                         traceIdHigh,
                         traceIdLow,
                         threadName,
-                        threadIndex++,
-                        true);
+                        threadIndex++);
 
                     var code = ReadShort(buffer, ref position);
 
                     ReadStackFrames(code, threadSample, codeDictionary, buffer, ref position);
-                    selectiveSamplerSamples.Add(threadSample);
+                    samples.Add(threadSample);
                 }
                 else if (operationCode == OpCodes.SelectiveSampleBatchEnd)
                 {
@@ -187,10 +172,15 @@ internal class NativeFormatParser
             Log.Error(e, "Unexpected error while parsing selected threads samples.");
         }
 
-        return selectiveSamplerSamples;
+        return batches;
     }
 
-    private static List<ThreadSample>? ParseThreadSamples(byte[] buffer, int read, bool snapshotsEnabled, bool logErrors)
+    /// <summary>
+    /// Parses the thread sample batch.
+    /// </summary>
+    /// <param name="buffer">byte array containing native thread samples format data</param>
+    /// <param name="read">how much of the buffer is actually used</param>
+    public List<ThreadSample>? ParseThreadSamples(byte[] buffer, int read)
     {
         uint batchThreadIndex = 0;
         var samples = new List<ThreadSample>();
@@ -210,12 +200,13 @@ internal class NativeFormatParser
                 if (operationCode == OpCodes.StartBatch)
                 {
                     var version = ReadInt(buffer, ref position);
-                    if (version != 1)
+                    if (version != CpuSamplesBufferVersion)
                     {
                         return null; // not able to parse
                     }
 
                     sampleStartMillis = ReadInt64(buffer, ref position);
+                    codeDictionary.Clear();
 
                     if (Log.IsDebugEnabled)
                     {
@@ -230,19 +221,6 @@ internal class NativeFormatParser
                     var traceIdHigh = ReadInt64(buffer, ref position);
                     var traceIdLow = ReadInt64(buffer, ref position);
                     var spanId = ReadInt64(buffer, ref position);
-
-                    var selectedForFrequentSampling = false;
-
-                    if (snapshotsEnabled)
-                    {
-                        var selected = buffer[position++];
-                        if (selected > 1)
-                        {
-                            throw new FormatException("Invalid selective sampling flag in a CPU sample.");
-                        }
-
-                        selectedForFrequentSampling = selected == 1;
-                    }
 
                     var threadIndex = batchThreadIndex++;
 
@@ -259,8 +237,7 @@ internal class NativeFormatParser
                         traceIdHigh: traceIdHigh,
                         traceIdLow: traceIdLow,
                         threadName: threadName,
-                        threadIndex: threadIndex,
-                        selectedForFrequentSampling);
+                        threadIndex: threadIndex);
 
                     ReadStackFrames(code, threadSample, codeDictionary, buffer, ref position);
 
@@ -296,11 +273,7 @@ internal class NativeFormatParser
         }
         catch (Exception e)
         {
-            if (logErrors)
-            {
-                Log.Error(e, "Unexpected error while parsing thread samples.");
-            }
-
+            Log.Error(e, "Unexpected error while parsing thread samples.");
             return null;
         }
 

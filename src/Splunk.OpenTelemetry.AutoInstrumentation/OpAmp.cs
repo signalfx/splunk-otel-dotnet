@@ -203,6 +203,11 @@ internal sealed class OpAmp
         }
     }
 
+    public void RecordTraceExporterOptions(OtlpExporterOptions options)
+    {
+        _effectiveConfigRecorder.Value?.CaptureTraceExporterOptions(options);
+    }
+
     public void RecordTraceProviderEndpoints(TracerProvider provider)
     {
         _effectiveConfigRecorder.Value?.CaptureTraceEndpoints(provider);

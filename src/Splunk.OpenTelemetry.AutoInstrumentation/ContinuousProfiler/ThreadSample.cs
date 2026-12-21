@@ -24,8 +24,7 @@ internal class ThreadSample
         long traceIdHigh,
         long traceIdLow,
         string threadName,
-        uint threadIndex,
-        bool selectedForFrequentSampling)
+        uint threadIndex)
     {
         Timestamp = timestamp;
         SpanId = spanId;
@@ -33,7 +32,6 @@ internal class ThreadSample
         TraceIdLow = traceIdLow;
         ThreadName = threadName;
         ThreadIndex = threadIndex;
-        SelectedForFrequentSampling = selectedForFrequentSampling;
     }
 
     public Time Timestamp { get; set; }
@@ -47,8 +45,6 @@ internal class ThreadSample
     public string ThreadName { get; set; }
 
     public uint ThreadIndex { get; set; }
-
-    public bool SelectedForFrequentSampling { get; set; }
 
     public IList<string> Frames { get; } = new List<string>();
 

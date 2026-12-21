@@ -32,7 +32,6 @@ internal class SampleProcessor
     private readonly KeyValue _profilingDataTypeAllocation;
 #endif
     private readonly KeyValue _snapshotInstrumentationSource;
-    private uint _selectedSamplingPeriod;
 
     public SampleProcessor()
     {
@@ -42,12 +41,6 @@ internal class SampleProcessor
         _profilingDataTypeAllocation = GdiProfilingConventions.LogRecord.Attributes.Type("allocation");
 #endif
         _snapshotInstrumentationSource = GdiProfilingConventions.LogRecord.Attributes.InstrumentationSource("snapshot");
-    }
-
-    public uint SelectedSamplingPeriod
-    {
-        get => Volatile.Read(ref _selectedSamplingPeriod);
-        set => Volatile.Write(ref _selectedSamplingPeriod, value);
     }
 
     public LogRecord? ProcessThreadSamples(List<ThreadSample>? threadSamples, uint samplingInterval)
@@ -78,14 +71,14 @@ internal class SampleProcessor
     }
 #endif
 
-    public LogRecord? ProcessSnapshots(List<ThreadSample> selectedSamples)
+    public LogRecord? ProcessSnapshots(List<ThreadSample> selectedSamples, uint samplingInterval)
     {
         if (selectedSamples == null || selectedSamples.Count < 1)
         {
             return null;
         }
 
-        var selectedSampleProfile = BuildCpuProfile(selectedSamples, SelectedSamplingPeriod);
+        var selectedSampleProfile = BuildCpuProfile(selectedSamples, samplingInterval);
         var totalFrameCount = CountFrames(selectedSamples);
 
         var processSelectedSamples = BuildLogRecord(selectedSampleProfile, _profilingDataTypeCpu, totalFrameCount);

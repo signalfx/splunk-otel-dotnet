@@ -35,7 +35,7 @@ public class OtlpLogEndpointOptionsResolverTests
         };
 
         AssertEndpoint(
-            OtlpLogEndpointOptionsResolver.ResolveEndpoint(options),
+            OtlpEndpointOptionsResolver.ResolveLogEndpoint(options),
             "http://localhost:4318/v1/logs",
             EffectiveOtlpExporterType.HttpProtobuf);
     }
@@ -50,7 +50,7 @@ public class OtlpLogEndpointOptionsResolverTests
         };
 
         AssertEndpoint(
-            OtlpLogEndpointOptionsResolver.ResolveEndpoint(options),
+            OtlpEndpointOptionsResolver.ResolveLogEndpoint(options),
             "http://collector:4318/v1/logs",
             EffectiveOtlpExporterType.HttpProtobuf);
     }
@@ -65,7 +65,7 @@ public class OtlpLogEndpointOptionsResolverTests
         };
 
         AssertEndpoint(
-            OtlpLogEndpointOptionsResolver.ResolveEndpoint(options),
+            OtlpEndpointOptionsResolver.ResolveLogEndpoint(options),
             "http://collector:4318/v1/logs/",
             EffectiveOtlpExporterType.HttpProtobuf);
     }
@@ -81,7 +81,7 @@ public class OtlpLogEndpointOptionsResolverTests
         };
 
         AssertEndpoint(
-            OtlpLogEndpointOptionsResolver.ResolveEndpoint(options),
+            OtlpEndpointOptionsResolver.ResolveLogEndpoint(options),
             "http://collector:4318/v1/logs",
             EffectiveOtlpExporterType.HttpProtobuf,
             EffectiveOtlpPipelineType.Simple);
@@ -101,7 +101,7 @@ public class OtlpLogEndpointOptionsResolverTests
         };
 
         AssertEndpoint(
-            OtlpLogEndpointOptionsResolver.ResolveEndpoint(options),
+            OtlpEndpointOptionsResolver.ResolveLogEndpoint(options),
             "http://localhost:4317/opentelemetry.proto.collector.logs.v1.LogsService/Export",
             EffectiveOtlpExporterType.Grpc);
     }
@@ -118,7 +118,7 @@ public class OtlpLogEndpointOptionsResolverTests
         };
 
         AssertEndpoint(
-            OtlpLogEndpointOptionsResolver.ResolveEndpoint(options),
+            OtlpEndpointOptionsResolver.ResolveLogEndpoint(options),
             "http://collector:4317/opentelemetry.proto.collector.logs.v1.LogsService/Export",
             EffectiveOtlpExporterType.Grpc);
     }
@@ -132,7 +132,7 @@ public class OtlpLogEndpointOptionsResolverTests
             ExportProcessorType = (ExportProcessorType)int.MaxValue
         };
 
-        Assert.Throws<InvalidOperationException>(() => OtlpLogEndpointOptionsResolver.ResolveEndpoint(options));
+        Assert.Throws<InvalidOperationException>(() => OtlpEndpointOptionsResolver.ResolveLogEndpoint(options));
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public class OtlpLogEndpointOptionsResolverTests
             Protocol = (OtlpExportProtocol)byte.MaxValue
         };
 
-        Assert.Throws<InvalidOperationException>(() => OtlpLogEndpointOptionsResolver.ResolveEndpoint(options));
+        Assert.Throws<InvalidOperationException>(() => OtlpEndpointOptionsResolver.ResolveLogEndpoint(options));
     }
 
     private static void AssertEndpoint(
