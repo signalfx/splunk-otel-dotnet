@@ -10,10 +10,6 @@
 See [OpenTelemetry .NET Auto Instrumentation documentation](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.21.0/docs/config.md)
 for configuration details.
 
-With [file-based configuration](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/blob/v1.21.0/docs/file-based-configuration.md#exemplar-filter),
-`meter_provider.exemplar_filter` defaults to `trace_based`. Set it to
-`always_off` to keep the previous behavior.
-
 ## Splunk distribution configuration
 
 ### Manual installation
