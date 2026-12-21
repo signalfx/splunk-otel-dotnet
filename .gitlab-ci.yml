@@ -9,7 +9,7 @@ stages:
 
 build:
   stage: build
-  image: "${DOCKER_MCR_REPO}/dotnet/sdk:11.0.100-resolute"
+  image: "${DOCKER_MCR_REPO}/dotnet/sdk:11.0.101-resolute"
   script:
     - './build.sh Restore'
     - './build.sh BuildNugetPackage'
