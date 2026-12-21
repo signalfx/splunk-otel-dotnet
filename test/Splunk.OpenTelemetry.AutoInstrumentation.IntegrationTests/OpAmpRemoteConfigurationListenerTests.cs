@@ -36,21 +36,36 @@ public class OpAmpRemoteConfigurationListenerTests
 
     [Theory]
     [InlineData("", 60_000)]
+    [InlineData(" null", 60_000)]
+    [InlineData(" {}", 60_000)]
     [InlineData("\n      throttle_interval: 0", 0)]
     [InlineData("\n      throttle_interval: 1500", 1500)]
-    public void YamlRemoteConfigFeatureUsesTheConfiguredThrottleInterval(string throttleOption, int expectedMilliseconds)
+    [InlineData("\n      throttle_interval: !!int 1500", 1500)]
+    [InlineData("\n      throttle_interval: ${SPLUNK_TEST_OPAMP_YAML_THROTTLE_MS:-1500}", 1500)]
+    public void YamlRemoteConfigFeatureUsesTheConfiguredThrottleInterval(string remoteConfigValue, int expectedMilliseconds)
     {
-        _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
-        var configuration = YamlConfigurationParser.ParseContent($"""
-            opamp/development:
-              features:
-                remote_config:{throttleOption}
-            """);
-
+        var configuration = ParseYamlRemoteConfigFeature(remoteConfigValue);
         Assert.NotNull(configuration);
         var settings = new PluginSettings(configuration);
         Assert.True(settings.OpAmpRemoteConfigEnabled);
         Assert.Equal(TimeSpan.FromMilliseconds(expectedMilliseconds), settings.OpAmpRemoteConfigThrottleInterval);
+    }
+
+    [Theory]
+    [InlineData(" false")]
+    [InlineData(" []")]
+    [InlineData("\n      throttle_interval: invalid")]
+    [InlineData("\n      throttle_interval: 2147483648")]
+    [InlineData("\n      throttle_interval: []")]
+    [InlineData("\n      throttle_interval: -1")]
+    public void YamlRemoteConfigFeatureRejectsInvalidValues(string remoteConfigValue)
+    {
+        Assert.Throws<FormatException>(() =>
+        {
+            var configuration = ParseYamlRemoteConfigFeature(remoteConfigValue);
+            Assert.NotNull(configuration);
+            _ = new PluginSettings(configuration);
+        });
     }
 
     [Theory]
@@ -192,6 +207,16 @@ public class OpAmpRemoteConfigurationListenerTests
         Assert.True(state.SnapshotsEnabled);
         Assert.Equal(expectedSnapshotInterval, state.SnapshotsSamplingInterval);
         Assert.Equal(expectedProbability, state.SnapshotsSelectionRate);
+    }
+
+    private static YamlRoot? ParseYamlRemoteConfigFeature(string remoteConfigValue)
+    {
+        _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
+        return YamlConfigurationParser.ParseContent($"""
+            opamp/development:
+              features:
+                remote_config:{remoteConfigValue}
+            """);
     }
 }
 #endif

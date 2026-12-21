@@ -94,8 +94,14 @@ internal class PluginSettings
 #endif
 
         var remoteConfig = configuration.OpampDevelopment?.Features?.RemoteConfig;
+        var throttleInterval = remoteConfig?.ThrottleInterval;
+        if (throttleInterval is < 0)
+        {
+            throw new FormatException("opamp/development.features.remote_config.throttle_interval must be a non-negative integer in milliseconds.");
+        }
+
         OpAmpRemoteConfigEnabled = remoteConfig != null;
-        OpAmpRemoteConfigThrottleInterval = ResolveRemoteConfigThrottleInterval(remoteConfig?.ThrottleInterval);
+        OpAmpRemoteConfigThrottleInterval = ResolveRemoteConfigThrottleInterval(throttleInterval);
 
         var profilingConfig = configuration.Distribution?.Splunk?.Profiling;
         if (profilingConfig != null)

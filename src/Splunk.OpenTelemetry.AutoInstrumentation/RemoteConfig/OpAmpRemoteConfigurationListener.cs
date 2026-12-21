@@ -46,7 +46,8 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
     private long? _lastAcceptedReceiptTimestamp;
     private ProcessingState _processingState;
 
-    // Retry history is protected by _processingLock.
+    // The active attempt and retry history are protected by _processingLock.
+    private bool _attemptInProgress;
     private byte[] _lastConfigHash = [];
     private int _applicationAttempts;
     private long? _lastRetryableFailureTimestamp;
@@ -149,11 +150,11 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
                 return;
             }
 
-            // An in-flight attempt can still change which configuration is applied.
-            var matchesStableConfiguration = _appliedConfiguration is { } applied &&
-                (_processingState != ProcessingState.Processing || _lastConfigHash.AsSpan().SequenceEqual(applied.Hash)) &&
-                MatchesConfiguration(applied, configHash, contentType, body);
-            if (matchesStableConfiguration && _pendingConfiguration == null)
+            // A reoffer of the in-flight configuration can withdraw pending work.
+            var matchesCurrentConfiguration = _attemptInProgress
+                ? configHash.AsSpan().SequenceEqual(_lastConfigHash)
+                : _appliedConfiguration is { } applied && MatchesConfiguration(applied, configHash, contentType, body);
+            if (matchesCurrentConfiguration && _pendingConfiguration == null)
             {
                 return;
             }
@@ -165,9 +166,8 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
                 return;
             }
 
-            if (matchesStableConfiguration)
+            if (matchesCurrentConfiguration)
             {
-                // The newest offer asks to keep the current configuration.
                 _pendingConfiguration = null;
                 return;
             }
@@ -233,6 +233,7 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
 
             _applicationAttempts++;
             _lastRetryableFailureTimestamp = null;
+            _attemptInProgress = true;
         }
 
         try
@@ -247,6 +248,7 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
         {
             lock (_processingLock)
             {
+                _attemptInProgress = false;
                 if (_processingState == ProcessingState.Processing)
                 {
                     if (_pendingConfiguration == null)
@@ -271,6 +273,7 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
 
             if (!IsYamlContentType(offer.ContentType))
             {
+                RecordApplicationFailure(retryable: false);
                 var errorMessage = $"Unsupported content type '{offer.ContentType}' for OpAMP remote configuration '{RemoteConfiguration.RemoteConfigFileName}'.";
                 _log.Warning(errorMessage);
                 ReportStatus(offer.Hash, RemoteConfigStatusCode.Failed, errorMessage);
@@ -283,6 +286,7 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
             lock (_processingLock)
             {
                 _appliedConfiguration = new ConfigurationOffer(_lastConfigHash, offer.ContentType, offer.Body);
+                _attemptInProgress = false;
             }
 
             if (effectiveConfigChanged)
@@ -294,21 +298,27 @@ internal sealed class OpAmpRemoteConfigurationListener : IOpAmpListener<RemoteCo
         }
         catch (ProfilerRemoteConfigState.ValidationException ex)
         {
+            RecordApplicationFailure(retryable: false);
             _log.Error($"Invalid OpAMP remote configuration. {ex.Message}");
             ReportStatus(offer.Hash, RemoteConfigStatusCode.Failed, ex.Message);
         }
         catch (Exception ex)
         {
+            RecordApplicationFailure(retryable: configurationValidated);
             _log.Error(ex, "Failed to apply OpAMP remote configuration.");
-            if (configurationValidated)
-            {
-                lock (_processingLock)
-                {
-                    _lastRetryableFailureTimestamp = _getTimestamp();
-                }
-            }
-
             ReportStatus(offer.Hash, RemoteConfigStatusCode.Failed, ex.Message);
+        }
+    }
+
+    private void RecordApplicationFailure(bool retryable)
+    {
+        lock (_processingLock)
+        {
+            _attemptInProgress = false;
+            if (retryable)
+            {
+                _lastRetryableFailureTimestamp = _getTimestamp();
+            }
         }
     }
 

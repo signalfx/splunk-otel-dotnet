@@ -402,6 +402,127 @@ public class OpAmpRemoteConfigurationListenerTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(60, 119, false)]
+    [InlineData(60, 120, true)]
+    public void HandleRemoteConfiguration_EligibleInFlightRepeatCancelsPendingOffer(
+        int intervalSeconds,
+        int repeatAtSeconds,
+        bool cancelsPending)
+    {
+        var reports = new List<RemoteConfigStatusReport>();
+        var timestamp = 0L;
+        var firstBody = Encoding.UTF8.GetBytes(CpuProfilerRemoteConfiguration);
+        var secondBody = Encoding.UTF8.GetBytes("distribution: {}");
+        var applicationCount = 0;
+        var dispatcher = new TestRemoteConfigDispatcher();
+        OpAmpRemoteConfigurationListener? listener = null;
+        listener = new OpAmpRemoteConfigurationListener(
+            () => { },
+            reports.Add,
+            _ =>
+            {
+                if (++applicationCount == 1)
+                {
+                    timestamp = intervalSeconds * Stopwatch.Frequency;
+                    listener!.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
+                    timestamp = repeatAtSeconds * Stopwatch.Frequency;
+                    listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, firstBody);
+                }
+
+                return true;
+            },
+            getTimestamp: () => timestamp,
+            parseYaml: _ => new YamlRoot(),
+            queueProcessing: dispatcher.Queue,
+            throttleInterval: TimeSpan.FromSeconds(intervalSeconds));
+        listener.StartProcessing();
+        listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, firstBody);
+        dispatcher.RunNext();
+
+        Assert.Equal(!cancelsPending, dispatcher.HasQueuedWork);
+        if (cancelsPending)
+        {
+            listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
+        }
+
+        dispatcher.RunNext();
+        Assert.Equal(2, applicationCount);
+        Assert.False(dispatcher.HasQueuedWork);
+        Assert.Collection(
+            reports,
+            report => AssertReport(report, [1], RemoteConfigStatusCode.Applying),
+            report => AssertReport(report, [1], RemoteConfigStatusCode.Applied),
+            report => AssertReport(report, [2], RemoteConfigStatusCode.Applying),
+            report => AssertReport(report, [2], RemoteConfigStatusCode.Applied));
+    }
+
+    [Theory]
+    [InlineData(RemoteConfiguration.RemoteConfigContentType, "Application failed.", false)]
+    [InlineData("text/plain", "Unsupported content type", false)]
+    [InlineData(RemoteConfiguration.RemoteConfigContentType, "Invalid profiler settings.", true)]
+    public void HandleRemoteConfiguration_DoesNotCancelPendingWorkWhenFailedHashIsReoffered(
+        string failedContentType,
+        string expectedError,
+        bool isProfilerValidationFailure)
+    {
+        byte[] failedHash = [1];
+        var failedBody = Encoding.UTF8.GetBytes(CpuProfilerRemoteConfiguration);
+        var secondBody = Encoding.UTF8.GetBytes("distribution: {}");
+        var failedConfiguration = new YamlRoot();
+        var reports = new List<RemoteConfigStatusReport>();
+        var dispatcher = new TestRemoteConfigDispatcher();
+        OpAmpRemoteConfigurationListener? listener = null;
+        listener = new OpAmpRemoteConfigurationListener(
+            () => { },
+            report =>
+            {
+                reports.Add(report);
+                if (report.LastRemoteConfigHash.Span.SequenceEqual(failedHash))
+                {
+                    if (report.Status == RemoteConfigStatusCode.Applying)
+                    {
+                        listener!.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
+                    }
+                    else if (report.Status == RemoteConfigStatusCode.Failed)
+                    {
+                        listener!.HandleRemoteConfiguration(failedHash, failedContentType, failedBody);
+                    }
+                }
+            },
+            configuration =>
+            {
+                if (ReferenceEquals(configuration, failedConfiguration))
+                {
+                    if (isProfilerValidationFailure)
+                    {
+                        throw new ProfilerRemoteConfigState.ValidationException(expectedError);
+                    }
+
+                    throw new InvalidOperationException(expectedError);
+                }
+
+                return true;
+            },
+            getTimestamp: () => 0,
+            parseYaml: yaml => yaml == CpuProfilerRemoteConfiguration ? failedConfiguration : new YamlRoot(),
+            queueProcessing: dispatcher.Queue,
+            throttleInterval: TimeSpan.Zero);
+        listener.StartProcessing();
+        listener.HandleRemoteConfiguration(failedHash, failedContentType, failedBody);
+        dispatcher.RunNext();
+        dispatcher.RunNext();
+
+        Assert.False(dispatcher.HasQueuedWork);
+        Assert.Collection(
+            reports,
+            report => AssertReport(report, failedHash, RemoteConfigStatusCode.Applying),
+            report => AssertReport(report, failedHash, RemoteConfigStatusCode.Failed, expectedError),
+            report => AssertReport(report, [2], RemoteConfigStatusCode.Applying),
+            report => AssertReport(report, [2], RemoteConfigStatusCode.Applied));
+    }
+
     [Fact]
     public void HandleRemoteConfiguration_AlreadyAppliedOffersLeaveTheIntervalUnchangedAfterAFailure()
     {

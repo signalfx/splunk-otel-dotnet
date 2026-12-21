@@ -95,8 +95,11 @@ application fails. The interval defaults to 60 seconds.
 To change it, set
 `SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL` or
 `opamp/development.features.remote_config.throttle_interval` in file-based
-configuration. Use a non-negative integer in milliseconds. A value of `0`
-disables remote configuration throttling.
+configuration. Use an integer from `0` through `2147483647` milliseconds.
+An omitted value uses the default. An invalid YAML interval causes a
+configuration error. When configuring directly through the environment variable,
+an invalid value uses the default. A value of `0` disables remote configuration
+throttling.
 
 The distribution logs and discards a changed offer received during the interval
 without sending a status or effective configuration notification for it. The
@@ -121,6 +124,10 @@ of the last attempt when no active attempt can change that configuration. An
 eligible matching offer cancels a pending change in this case. If a different
 configuration is already being applied, an eligible rollback can wait in the
 pending slot.
+
+A complete reoffer with the same hash as the config being applied cancels a
+different pending offer if it passes the throttle. The active attempt continues,
+and the cancellation produces no report or new throttle window.
 
 The distribution sets `Applying` for the `AgentRemoteConfig.config_hash` being
 processed, then sets `Applied` or `Failed`. A failed attempt includes an error
