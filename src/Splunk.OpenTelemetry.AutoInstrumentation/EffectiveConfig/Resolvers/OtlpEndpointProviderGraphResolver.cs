@@ -29,15 +29,18 @@ internal static class OtlpEndpointProviderGraphResolver
 {
     private const BindingFlags InstanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    public static IReadOnlyList<EffectiveOtlpEndpoint> ResolveTraceEndpoints(TracerProvider provider)
+    public static IReadOnlyList<EffectiveOtlpEndpoint> ResolveTraceEndpoints(
+        TracerProvider provider,
+        IReadOnlyList<EffectiveOtlpEndpoint>? configuredEndpoints = null)
     {
         var processor = GetRequiredNullablePropertyValue(provider, "Processor");
-        return ResolveEndpointsFromPipeline(
+        var endpoints = ResolveEndpointsFromPipeline(
             processor,
             typeof(OtlpTraceExporter),
             ResolveTracePipelineType,
             static pipelineItem => pipelineItem is BaseExportProcessor<Activity>,
             ResolveEndpoint);
+        return ApplyConfiguredProcessorKinds(endpoints, configuredEndpoints);
     }
 
     public static IReadOnlyList<EffectiveOtlpEndpoint> ResolveMetricEndpoints(MeterProvider provider)
@@ -51,15 +54,55 @@ internal static class OtlpEndpointProviderGraphResolver
             ResolveEndpoint);
     }
 
-    public static IReadOnlyList<EffectiveOtlpEndpoint> ResolveLogEndpoints(LoggerProvider provider)
+    public static IReadOnlyList<EffectiveOtlpEndpoint> ResolveLogEndpoints(
+        LoggerProvider provider,
+        IReadOnlyList<EffectiveOtlpEndpoint>? configuredEndpoints = null)
     {
         var processor = GetRequiredNullablePropertyValue(provider, "Processor");
-        return ResolveEndpointsFromPipeline(
+        var endpoints = ResolveEndpointsFromPipeline(
             processor,
             typeof(OtlpLogExporter),
             ResolveLogPipelineType,
             static pipelineItem => pipelineItem is BaseExportProcessor<LogRecord>,
             ResolveLogEndpoint);
+        return ApplyConfiguredProcessorKinds(endpoints, configuredEndpoints);
+    }
+
+    private static IReadOnlyList<EffectiveOtlpEndpoint> ApplyConfiguredProcessorKinds(
+        IReadOnlyList<EffectiveOtlpEndpoint> endpoints,
+        IReadOnlyList<EffectiveOtlpEndpoint>? configuredEndpoints)
+    {
+        if (configuredEndpoints == null || configuredEndpoints.Count == 0 || endpoints.Count == 0)
+        {
+            return endpoints;
+        }
+
+        var configuredByDestination = configuredEndpoints.ToLookup(GetDestination);
+        var kindsByDestination = new Dictionary<EffectiveOtlpEndpoint, Queue<EffectiveOtlpPipelineType>>();
+        foreach (var destination in endpoints.GroupBy(GetDestination))
+        {
+            var configured = configuredByDestination[destination.Key];
+            // Exporters at the same destination are built in registration order.
+            // A partial match cannot tell which exporter the options belong to.
+            if (configured.Count() == destination.Count())
+            {
+                kindsByDestination.Add(destination.Key, new Queue<EffectiveOtlpPipelineType>(configured.Select(endpoint => endpoint.PipelineType)));
+            }
+        }
+
+        return endpoints.Select(endpoint =>
+        {
+            if (kindsByDestination.TryGetValue(GetDestination(endpoint), out var kinds))
+            {
+                return endpoint.WithPipelineType(kinds.Dequeue());
+            }
+
+            return endpoint;
+        }).ToArray();
+
+        // Normalize the processor kind so equality compares the protocol and full endpoint URI.
+        static EffectiveOtlpEndpoint GetDestination(EffectiveOtlpEndpoint endpoint) =>
+            endpoint.WithPipelineType(EffectiveOtlpPipelineType.Batch);
     }
 
     private static IReadOnlyList<EffectiveOtlpEndpoint> ResolveEndpointsFromPipeline(

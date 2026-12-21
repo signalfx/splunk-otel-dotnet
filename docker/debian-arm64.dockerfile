@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 # renovate: suite=bookworm depName=bash
 ENV BASH_VERSION="5.2.15-2+b13"
@@ -23,7 +23,7 @@ ENV LIBSTDCXX6_VERSION="12.2.0-14+deb12u1"
 # renovate: suite=bookworm depName=make
 ENV MAKE_VERSION="4.3-4.1"
 # renovate: suite=bookworm depName=zlib1g
-ENV ZLIB1G_VERSION="1:1.2.13.dfsg-1"
+ENV ZLIB1G_VERSION="1:1.2.13.dfsg-1+deb12u1"
 # Update the GitHub CLI version and architecture-specific checksum together.
 ENV GITHUB_CLI_VERSION="2.101.0"
 ENV GITHUB_CLI_ARCH="arm64"
@@ -54,8 +54,8 @@ RUN curl -sSfL "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSI
 COPY ./scripts/dotnet-install.sh ./dotnet-install.sh
 
 RUN chmod +x ./dotnet-install.sh \
-    && ./dotnet-install.sh -v 11.0.100 --install-dir /usr/share/dotnet --no-path \
-    && ./dotnet-install.sh -v 10.0.404 --install-dir /usr/share/dotnet --no-path --skip-non-versioned-files \
+    && ./dotnet-install.sh -v 11.0.101 --install-dir /usr/share/dotnet --no-path \
+    && ./dotnet-install.sh -v 10.0.405 --install-dir /usr/share/dotnet --no-path --skip-non-versioned-files \
     && rm dotnet-install.sh
 
 ENV DOTNET_ROOT=/usr/share/dotnet
