@@ -82,7 +82,7 @@ internal sealed class ProfilerRemoteConfigState
             cpuProfiler != null,
             cpuProfiler?.SamplingInterval ?? Constants.DefaultSamplingInterval,
             callgraphs != null,
-            startupSettings.SnapshotsSamplingInterval,
+            callgraphs?.SamplingInterval ?? Constants.DefaultSnapshotSamplingIntervalMs,
             callgraphs?.SelectionProbability ?? Constants.DefaultSnapshotSelectionRate,
 #if NET
             memoryProfiler != null,

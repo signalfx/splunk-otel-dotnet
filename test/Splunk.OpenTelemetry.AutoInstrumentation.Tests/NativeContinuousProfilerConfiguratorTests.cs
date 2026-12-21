@@ -54,7 +54,7 @@ public class NativeContinuousProfilerConfiguratorTests
     }
 
     [Fact]
-    public void NativeConfiguration_UsesControlPlaneAndAppliesRemoteSettingsWithStartupSnapshotInterval()
+    public void NativeConfiguration_UsesControlPlaneAndAppliesRemoteSnapshotInterval()
     {
         var binding = new NativeContinuousProfilerConfigurator.RuntimeConfigurationBinding(typeof(NativeMethodsStub));
         var startupSettings = new PluginSettings(
@@ -94,7 +94,7 @@ public class NativeContinuousProfilerConfiguratorTests
 
         Assert.Equal(Authority.ControlPlane, NativeMethodsStub.LastAuthority);
         Assert.Equal(312u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
-        Assert.Equal(78u, NativeMethodsStub.LastConfiguration.SnapshotSamplingInterval);
+        Assert.Equal(104u, NativeMethodsStub.LastConfiguration.SnapshotSamplingInterval);
 #if NET
         Assert.Equal(137u, NativeMethodsStub.LastConfiguration.MaxMemorySamplesPerMinute);
 #else

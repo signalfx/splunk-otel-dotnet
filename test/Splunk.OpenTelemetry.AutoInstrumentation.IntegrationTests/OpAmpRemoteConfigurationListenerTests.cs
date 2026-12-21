@@ -31,10 +31,13 @@ public class OpAmpRemoteConfigurationListenerTests
     [InlineData("distribution: [")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      always_on:\n        cpu_profiler:\n          sampling_interval: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: invalid\n")]
+    [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: -1\n")]
+    [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: 0\n")]
+    [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: 2147483648\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        selection_probability: invalid\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        sampling_interval: null\n")]
     [InlineData("distribution:\n  splunk:\n    profiling:\n      callgraphs:\n        selection_probability: null\n")]
-    public void InvalidYamlIsNotRetriedAndNewConfigurationCanBeApplied(string invalidYaml)
+    public void InvalidRemoteConfigurationIsNotRetriedAndNewConfigurationCanBeApplied(string invalidYaml)
     {
         var assemblyPath = Path.Combine(
             EnvironmentHelper.GetFalloutBuildOutput(),
@@ -90,11 +93,11 @@ public class OpAmpRemoteConfigurationListenerTests
     [Theory]
     [InlineData("callgraphs:", 40u, 0.01)]
     [InlineData("callgraphs: {}", 40u, 0.01)]
-    [InlineData("callgraphs:\n        sampling_interval: 80\n        selection_probability: 0.75", 40u, 0.75)]
-    public void CallgraphsUseFileBasedYamlParserAndKeepStartupSamplingInterval(string callgraphs, uint expectedInterval, double expectedProbability)
+    [InlineData("callgraphs:\n        sampling_interval: 80\n        selection_probability: 0.75", 80u, 0.75)]
+    public void CallgraphsUseFileBasedYamlParserAndApplySamplingInterval(string callgraphs, uint expectedInterval, double expectedProbability)
     {
         _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
-        ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot()));
+        ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot()) { SnapshotsSamplingInterval = 120 });
         var reports = new List<RemoteConfigStatusReport>();
         var listener = new OpAmpRemoteConfigurationListener(
             () => { },

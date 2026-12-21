@@ -143,15 +143,15 @@ public class ProfilerRuntimeRemoteConfigurationTests
         Assert.Equal(1200u, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
         Assert.Equal(4321u, ProfilerRuntimeConfiguration.StartupCpuProfilerCallStackInterval);
         Assert.True(ProfilerRuntimeConfiguration.Current.SnapshotsEnabled);
-        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(300u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
         Assert.Equal(0.5, ProfilerRuntimeConfiguration.Current.SnapshotsSelectionRate);
     }
 
     [Theory]
-    [InlineData("300", 1200u)]
-    [InlineData("6000", 12000u)]
-    public void Apply_AlignsRemoteCpuIntervalWithStartupSnapshots(
-        string snapshotSamplingInterval,
+    [InlineData(300u, 1200u)]
+    [InlineData(6000u, 12000u)]
+    public void Apply_AlignsRemoteCpuIntervalWithRemoteSnapshotInterval(
+        uint snapshotSamplingInterval,
         uint expectedCpuSamplingInterval)
     {
         ProfilerRuntimeConfiguration.Initialize(
@@ -160,7 +160,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
                 {
                     { ConfigurationKeys.Splunk.OpAmp.RemoteConfig, "true" },
                     { ConfigurationKeys.Splunk.Snapshots.Enabled, "true" },
-                    { ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs, snapshotSamplingInterval }
+                    { ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs, "80" }
                 }));
 
         ApplyConfiguration(
@@ -169,7 +169,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
                 {
                     Callgraphs = new CallGraphsConfiguration
                     {
-                        SamplingInterval = 80
+                        SamplingInterval = snapshotSamplingInterval
                     },
                     AlwaysOn = new AlwaysOn
                     {
@@ -182,10 +182,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
 
         Assert.True(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
         Assert.Equal(expectedCpuSamplingInterval, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
-        Assert.Equal(uint.Parse(snapshotSamplingInterval), ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
-        Assert.True(
-            ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval >
-            uint.Parse(snapshotSamplingInterval));
+        Assert.Equal(snapshotSamplingInterval, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
     }
 
     [Theory]
@@ -578,11 +575,11 @@ public class ProfilerRuntimeRemoteConfigurationTests
     }
 
     [Theory]
-    [InlineData(0u, 0.0, 0.01)]
-    [InlineData(uint.MaxValue, double.NaN, 0.01)]
+    [InlineData(1u, 0.0, 0.01)]
+    [InlineData((uint)int.MaxValue, double.NaN, 0.01)]
     [InlineData(80u, 2.0, 1.0)]
     [InlineData(300u, 0.75, 0.75)]
-    public void Apply_NormalizesCallgraphProbabilityAndIgnoresRemoteSamplingInterval(
+    public void Apply_NormalizesCallgraphProbabilityAndUsesRemoteSamplingInterval(
         uint interval,
         double probability,
         double expectedProbability)
@@ -600,12 +597,12 @@ public class ProfilerRuntimeRemoteConfigurationTests
         var state = ProfilerRuntimeConfiguration.Current;
         Assert.False(state.CpuProfilerEnabled);
         Assert.True(state.SnapshotsEnabled);
-        Assert.Equal(80u, state.SnapshotsSamplingInterval);
+        Assert.Equal(interval, state.SnapshotsSamplingInterval);
         Assert.Equal(expectedProbability, state.SnapshotsSelectionRate);
     }
 
     [Fact]
-    public void Apply_UpdatesTraceSelectionOnlyAfterNativeCommitAndKeepsStartupSamplingPeriod()
+    public void Apply_UpdatesTraceSelectionAndSnapshotSamplingIntervalOnlyAfterNativeCommit()
     {
         ProfilerRuntimeConfiguration.Initialize(CreateSettings(new NameValueCollection
         {
@@ -630,7 +627,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
             Callgraphs = new CallGraphsConfiguration { SamplingInterval = 300, SelectionProbability = 0.75 }
         }));
         Assert.True(selector.Select(context));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(300u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
         var committed = ProfilerRuntimeConfiguration.Current;
 
         var rejected = CreateConfiguration(new ProfilerConfiguration
@@ -642,10 +639,10 @@ public class ProfilerRuntimeRemoteConfigurationTests
 
         Assert.Same(committed, ProfilerRuntimeConfiguration.Current);
         Assert.True(selector.Select(context));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(300u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
 
         ApplyConfiguration(CreateConfiguration(new ProfilerConfiguration { Callgraphs = new CallGraphsConfiguration() }));
-        Assert.Equal(80u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
+        Assert.Equal(40u, ProfilerRuntimeConfiguration.Current.SnapshotsSamplingInterval);
         Assert.Equal(0.01, ProfilerRuntimeConfiguration.Current.SnapshotsSelectionRate);
 
         ApplyConfiguration(new YamlRoot());

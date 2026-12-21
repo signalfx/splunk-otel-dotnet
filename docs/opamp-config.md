@@ -93,8 +93,8 @@ message when the payload cannot be applied.
 
 After a remote configuration is applied, subsequent OpAMP effective
 configuration reports reflect the active CPU, memory, and Callgraph profiling
-settings, including the memory sample limit per minute and the trace selection
-probability.
+settings, including the memory sample limit per minute, the Callgraph sampling
+interval, and the trace selection probability.
 
 ### Remote configuration payload
 
@@ -108,6 +108,7 @@ distribution:
         memory_profiler:
           max_memory_samples: 200
       callgraphs:
+        sampling_interval: 80
         selection_probability: 0.01
 ```
 
@@ -140,18 +141,17 @@ Supported at runtime:
   If omitted, zero, or above `200`, the default of `200` is used.
   Negative YAML values are invalid and cause the configuration update to be rejected.
 - `callgraphs`: enable Callgraph snapshot profiling.
+- `callgraphs.sampling_interval`: change the snapshot sampling interval in
+  milliseconds. Values from `1` to `2147483647` are accepted. If omitted, the
+  default of `40` ms is used. An invalid value causes the configuration update
+  to be rejected.
 - `callgraphs.selection_probability`: change the probability of selecting new
   traces. If omitted, the default of `0.01` is used. Values are normalized
   using the same rules as file-based configuration: zero, negative, or NaN values
   use the default, and values above `1.0` are capped at `1.0`.
 
-The Callgraph sampling interval retains its startup value, including when
-Callgraphs are initially disabled. Configure it before startup using
-`SPLUNK_SNAPSHOT_SAMPLING_INTERVAL` or file-based `callgraphs.sampling_interval`.
-The default is `40` ms. Remote `callgraphs.sampling_interval` values are ignored.
-
 When Callgraphs are enabled, the CPU sampling interval is adjusted to a multiple
-of the startup snapshot sampling interval and is at least twice that interval.
+of the active snapshot sampling interval and is at least twice that interval.
 Each remote payload replaces CPU, memory, and Callgraph profiling settings. An
 omitted profiler section disables that profiler. If a profiler section is present
 and omits a configurable value, the file-based default applies.
