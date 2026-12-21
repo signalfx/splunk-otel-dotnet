@@ -365,12 +365,18 @@ public class ContinuousProfilerTests : TestHelper
         else
         {
             SetEnvironmentVariable("SPLUNK_PROFILER_MEMORY_ENABLED", "true");
+            SetEnvironmentVariable("SPLUNK_PROFILER_EXPORT_TIMEOUT", "10000");
             SetEnvironmentVariable("OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES", "TestApplication.ContinuousProfiler");
         }
 
+        SetEnvironmentVariable("STOP_ON_STDIN_CLOSE", "true");
         using var logsCollector = new MockContinuousProfilerCollector(Output);
         SetExporter(logsCollector);
-        RunTestApplication();
+        await RunTestApplicationUntilProfileReceivedAsync(
+            logsCollector,
+            request => ProfilerTestHelpers.GetProfilesWithAttribute(request, "profiling.data.type", "allocation")
+                .Any(profile => profile.Samples.Any(sample => sample.Values is { Length: 1 })),
+            "an allocation profile containing allocation samples");
         var logsData = logsCollector.GetAllLogs();
 
         Assert.True(logsData.Length > 0);
@@ -379,21 +385,12 @@ public class ContinuousProfilerTests : TestHelper
 
         foreach (var data in logsData)
         {
-            var profiles = new List<Profile>();
             var dataResourceLog = data.ResourceLogs[0];
             var instrumentationLibraryLogs = dataResourceLog.ScopeLogs[0];
             var logRecords = instrumentationLibraryLogs.LogRecords;
 
-            foreach (var gzip in logRecords.Select(record => record.Body.StringValue).Select(Convert.FromBase64String))
-            {
-                using var memoryStream = new MemoryStream(gzip);
-                using var gzipStream = new GZipStream(memoryStream, CompressionMode.Decompress);
-                var profile = Vendors.ProtoBuf.Serializer.Deserialize<Profile>(gzipStream);
-                profiles.Add(profile);
-            }
-
             ProfilerTestHelpers.AllShouldHaveBasicAttributes(logRecords, ProfilerTestHelpers.ConstantValuedAttributes("allocation"));
-            ProfilerTestHelpers.ProfilesContainAllocationValue(profiles);
+            ProfilerTestHelpers.ProfilesContainAllocationValue(logRecords.Select(ProfilerTestHelpers.ReadProfile).ToList());
             ProfilerTestHelpers.RecordsContainFrameCountAttribute(logRecords);
             ProfilerTestHelpers.ResourceContainsExpectedAttributes(dataResourceLog.Resource, "TestApplication.ContinuousProfiler");
             ProfilerTestHelpers.HasNameAndVersionSet(instrumentationLibraryLogs.Scope);

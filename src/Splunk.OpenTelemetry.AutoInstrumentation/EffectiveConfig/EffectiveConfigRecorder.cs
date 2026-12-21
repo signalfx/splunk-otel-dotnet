@@ -24,6 +24,7 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.EffectiveConfig;
 internal sealed class EffectiveConfigRecorder
 {
     private readonly EffectiveConfigStaticSettings _staticSettings;
+    private readonly OtlpExporterOptionsCapture<TracerProvider> _traceExporterOptions = new(OtlpEndpointOptionsResolver.ResolveTraceEndpoint);
     private readonly EffectiveProviderEndpointTracker<TracerProvider> _traceEndpointTracker;
     private readonly EffectiveProviderEndpointTracker<MeterProvider> _metricEndpointTracker;
     private readonly EffectiveLogEndpointTracker _logEndpointTracker;
@@ -55,10 +56,18 @@ internal sealed class EffectiveConfigRecorder
         _staticSettings = staticSettings;
         _openTelemetrySdkDisabled = openTelemetrySdkDisabled;
         _traceEndpointTracker = new EffectiveProviderEndpointTracker<TracerProvider>(
-            OtlpEndpointProviderGraphResolver.ResolveTraceEndpoints);
+            provider => OtlpEndpointProviderGraphResolver.ResolveTraceEndpoints(provider, _traceExporterOptions.GetForProvider(provider)));
         _metricEndpointTracker = new EffectiveProviderEndpointTracker<MeterProvider>(
             OtlpEndpointProviderGraphResolver.ResolveMetricEndpoints);
         _logEndpointTracker = logEndpointTracker;
+    }
+
+    public void CaptureTraceExporterOptions(OtlpExporterOptions options)
+    {
+        if (!_openTelemetrySdkDisabled)
+        {
+            _traceExporterOptions.Capture(options);
+        }
     }
 
     public void CaptureTraceEndpoints(TracerProvider provider)
@@ -91,9 +100,7 @@ internal sealed class EffectiveConfigRecorder
     {
         if (!_openTelemetrySdkDisabled)
         {
-#if NET
-            OtlpLogEndpointOptionsResolver.ValidateCompatibility();
-#endif
+            OtlpEndpointOptionsResolver.ValidateCompatibility();
             _traceEndpointTracker.ValidateState();
             _metricEndpointTracker.ValidateState();
             _logEndpointTracker.ValidateState();

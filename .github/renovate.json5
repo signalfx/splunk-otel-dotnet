@@ -10,6 +10,7 @@
       matchManagers: ["nuget"],
       matchPackageNames: [
         "Google.Protobuf",
+        "Microsoft.Bcl.Cryptography",
         "Microsoft.Extensions.Configuration.EnvironmentVariables",
         "Microsoft.Extensions.Logging",
         "Microsoft.Extensions.Logging.Abstractions",
@@ -23,6 +24,7 @@
         "OpenTelemetry.OpAmp.Client",
         "System.Collections.Immutable",
         "System.Diagnostics.DiagnosticSource",
+        "System.Text.Json",
       ],
       enabled: false,
     },

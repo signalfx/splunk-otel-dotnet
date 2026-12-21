@@ -41,6 +41,14 @@ internal readonly struct EffectiveOtlpEndpoint : IEquatable<EffectiveOtlpEndpoin
         PipelineType = pipelineType;
     }
 
+    private EffectiveOtlpEndpoint(EffectiveOtlpEndpoint endpoint, EffectiveOtlpPipelineType pipelineType)
+    {
+        _canonicalEndpointIdentity = endpoint._canonicalEndpointIdentity;
+        Endpoint = endpoint.Endpoint;
+        ExporterType = endpoint.ExporterType;
+        PipelineType = pipelineType;
+    }
+
     public string Endpoint { get; }
 
     public EffectiveOtlpExporterType ExporterType { get; }
@@ -59,6 +67,11 @@ internal readonly struct EffectiveOtlpEndpoint : IEquatable<EffectiveOtlpEndpoin
         EffectiveOtlpPipelineType pipelineType = EffectiveOtlpPipelineType.Batch)
     {
         return new EffectiveOtlpEndpoint(endpoint, EffectiveOtlpExporterType.Grpc, pipelineType);
+    }
+
+    public EffectiveOtlpEndpoint WithPipelineType(EffectiveOtlpPipelineType pipelineType)
+    {
+        return new EffectiveOtlpEndpoint(this, pipelineType);
     }
 
     public bool Equals(EffectiveOtlpEndpoint other)
