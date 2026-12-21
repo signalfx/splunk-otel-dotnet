@@ -23,7 +23,7 @@ ENV LIBSTDCXX6_VERSION="12.2.0-14+deb12u1"
 # renovate: suite=bookworm depName=make
 ENV MAKE_VERSION="4.3-4.1"
 # renovate: suite=bookworm depName=zlib1g
-ENV ZLIB1G_VERSION="1:1.2.13.dfsg-1"
+ENV ZLIB1G_VERSION="1:1.2.13.dfsg-1+deb12u1"
 # Update the GitHub CLI version and architecture-specific checksum together.
 ENV GITHUB_CLI_VERSION="2.101.0"
 ENV GITHUB_CLI_ARCH="arm64"
