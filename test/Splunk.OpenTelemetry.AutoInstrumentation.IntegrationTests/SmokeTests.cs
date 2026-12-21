@@ -40,6 +40,7 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests;
 public class SmokeTests : TestHelper, IDisposable
 {
     private const string ServiceName = "TestApplication.Smoke";
+    private const string ExpectedLogMessage = "SmokeTest app log";
     private const string ExpectedYamlConfigContentType = "application/yaml; vendor=splunk; v=1.0.0";
     private const string ExpectedEnvVarConfigContentType = "text/plain; format=properties; vendor=splunk; v=1.0.0";
     private readonly Lazy<TestHttpServer> _testServer;
@@ -106,18 +107,21 @@ public class SmokeTests : TestHelper, IDisposable
 #if NET
     [Fact]
     [Trait("Category", "EndToEnd")]
-    public void SubmitLogs()
+    public async Task SubmitLogs()
     {
         using var collector = new MockLogsCollector(Output);
         SetExporter(collector);
-        collector.Expect(logRecord => Convert.ToString(logRecord.Body) == "{ \"stringValue\": \"SmokeTest app log\" }");
 
         SetEnvironmentVariable("OTEL_DOTNET_AUTO_LOGS_INCLUDE_FORMATTED_MESSAGE", "true");
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
-        RunTestApplication(TestSettingsWithDefaultArgs());
 
-        collector.AssertExpectations();
+        await RunTestApplicationUntilAsync(
+            new() { Arguments = "--logs-only" },
+            cancellationToken => collector.AssertLogResponseAsync(
+                logRecord => logRecord.Body?.StringValue == ExpectedLogMessage,
+                $"the log '{ExpectedLogMessage}'",
+                cancellationToken));
     }
 
 #endif
@@ -155,7 +159,7 @@ public class SmokeTests : TestHelper, IDisposable
 #if NET // The feature is not supported on .NET Framework
     [Fact]
     [Trait("Category", "EndToEnd")]
-    public void LogsResource()
+    public async Task LogsResource()
     {
         using var collector = new MockLogsCollector(Output);
         SetExporter(collector);
@@ -165,7 +169,12 @@ public class SmokeTests : TestHelper, IDisposable
         EnableBytecodeInstrumentation();
         SetEnvironmentVariable("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "1");
 
-        RunTestApplication(TestSettingsWithDefaultArgs());
+        await RunTestApplicationUntilAsync(
+            new() { Arguments = "--logs-only" },
+            cancellationToken => collector.AssertLogResponseAsync(
+                logRecord => logRecord.Body?.StringValue == ExpectedLogMessage,
+                $"the log '{ExpectedLogMessage}'",
+                cancellationToken));
 
         collector.ResourceExpector.AssertExpectations();
     }

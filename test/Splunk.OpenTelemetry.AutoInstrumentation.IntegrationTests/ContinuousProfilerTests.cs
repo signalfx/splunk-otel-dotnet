@@ -372,11 +372,13 @@ public class ContinuousProfilerTests : TestHelper
         SetEnvironmentVariable("STOP_ON_STDIN_CLOSE", "true");
         using var logsCollector = new MockContinuousProfilerCollector(Output);
         SetExporter(logsCollector);
-        await RunTestApplicationUntilProfileReceivedAsync(
-            logsCollector,
-            request => ProfilerTestHelpers.GetProfilesWithAttribute(request, "profiling.data.type", "allocation")
-                .Any(profile => profile.Samples.Any(sample => sample.Values is { Length: 1 })),
-            "an allocation profile containing allocation samples");
+        await RunTestApplicationUntilAsync(
+            new(),
+            cancellationToken => logsCollector.AssertProfileReceivedAsync(
+                request => ProfilerTestHelpers.GetProfilesWithAttribute(request, "profiling.data.type", "allocation")
+                    .Any(profile => profile.Samples.Any(sample => sample.Values is { Length: 1 })),
+                "an allocation profile containing allocation samples",
+                cancellationToken));
         var logsData = logsCollector.GetAllLogs();
 
         Assert.True(logsData.Length > 0);
