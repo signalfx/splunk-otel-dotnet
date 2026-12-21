@@ -140,6 +140,7 @@ public class Plugin :
     public void ConfigureTracesOptions(OtlpExporterOptions options)
     {
         _traces.ConfigureTracesOptions(options);
+        _opAmp.RecordTraceExporterOptions(options);
     }
 
     /// <summary>
@@ -415,12 +416,9 @@ public class Plugin :
 
     private static PprofInOtlpLogsExporter CreatePprofInOtlpLogsExporter()
     {
-        var parser = Settings.OpAmpRemoteConfigEnabled
-            ? new NativeFormatParser(() => ProfilerRuntimeConfiguration.Current.SnapshotsEnabled)
-            : new NativeFormatParser(Settings.SnapshotsEnabled);
         return new PprofInOtlpLogsExporter(
-            new SampleProcessor { SelectedSamplingPeriod = PluginSettingsHelper.GetFinalSnapshotSamplingInterval(Settings.SnapshotsSamplingInterval) },
+            new SampleProcessor(),
             new SampleExporter(new OtlpHttpLogSender(Settings.ProfilerLogsEndpoint)),
-            parser);
+            new NativeFormatParser());
     }
 }

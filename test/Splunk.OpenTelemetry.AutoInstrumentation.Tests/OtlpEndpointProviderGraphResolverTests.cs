@@ -55,12 +55,18 @@ public class OtlpEndpointProviderGraphResolverTests
     [Fact]
     public void ResolveTraceEndpoints_ReturnsMultipleOtlpExporterEndpoints()
     {
+        var configuredEndpoints = new List<EffectiveOtlpEndpoint>();
         using var provider = global::OpenTelemetry.Sdk.CreateTracerProviderBuilder()
-            .AddOtlpExporter(options => ConfigureHttpEndpoint(options, "http://collector:4318/traces-a"))
-            .AddOtlpExporter(options => ConfigureHttpEndpoint(
-                options,
-                "http://collector:4319/traces-b",
-                ExportProcessorType.Simple))
+            .AddOtlpExporter(options =>
+            {
+                ConfigureHttpEndpoint(options, "http://collector:4318/traces-a");
+                configuredEndpoints.Add(OtlpEndpointOptionsResolver.ResolveTraceEndpoint(options));
+            })
+            .AddOtlpExporter(options =>
+            {
+                ConfigureHttpEndpoint(options, "http://collector:4319/traces-b", ExportProcessorType.Simple);
+                configuredEndpoints.Add(OtlpEndpointOptionsResolver.ResolveTraceEndpoint(options));
+            })
             .Build();
 
         Assert.Equal(
@@ -68,6 +74,26 @@ public class OtlpEndpointProviderGraphResolverTests
                 EffectiveOtlpEndpoint.Http("http://collector:4318/traces-a"),
                 EffectiveOtlpEndpoint.Http("http://collector:4319/traces-b", EffectiveOtlpPipelineType.Simple)
             ],
+            OtlpEndpointProviderGraphResolver.ResolveTraceEndpoints(provider, configuredEndpoints));
+    }
+
+    [Fact]
+    public void ResolveTraceEndpoints_KeepsExplicitSingleItemBatchWithoutAProcessorTimeout()
+    {
+        using var provider = global::OpenTelemetry.Sdk.CreateTracerProviderBuilder()
+            .AddOtlpExporter(options =>
+            {
+                ConfigureHttpEndpoint(options, "http://collector:4318/custom-traces", ExportProcessorType.Batch);
+                options.BatchExportProcessorOptions = new BatchExportActivityProcessorOptions
+                {
+                    ExporterTimeoutMilliseconds = 0,
+                    MaxExportBatchSize = 1
+                };
+            })
+            .Build();
+
+        Assert.Equal(
+            [EffectiveOtlpEndpoint.Http("http://collector:4318/custom-traces")],
             OtlpEndpointProviderGraphResolver.ResolveTraceEndpoints(provider));
     }
 
@@ -255,9 +281,27 @@ public class OtlpEndpointProviderGraphResolverTests
     }
 
     [Fact]
+    public void ResolveLogEndpoints_KeepsExplicitSingleItemBatchWithoutAProcessorTimeout()
+    {
+        using var provider = CreateLoggerProviderBuilder()
+            .AddOtlpExporter((options, processorOptions) =>
+            {
+                ConfigureHttpEndpoint(options, "http://collector:4318/custom-logs");
+                processorOptions.ExportProcessorType = ExportProcessorType.Batch;
+                processorOptions.BatchExportProcessorOptions.ExporterTimeoutMilliseconds = 0;
+                processorOptions.BatchExportProcessorOptions.MaxExportBatchSize = 1;
+            })
+            .Build();
+
+        Assert.Equal(
+            [EffectiveOtlpEndpoint.Http("http://collector:4318/custom-logs")],
+            OtlpEndpointProviderGraphResolver.ResolveLogEndpoints(provider));
+    }
+
+    [Fact]
     public void ResolveLogEndpoints_MatchesLogOptionsResolverForSimpleExporterOption()
     {
-        EffectiveOtlpEndpoint? endpointResolvedFromOptions = null;
+        var configuredEndpoints = new List<EffectiveOtlpEndpoint>();
         using var provider = CreateLoggerProviderBuilder()
             .AddOtlpExporter(options =>
             {
@@ -265,14 +309,14 @@ public class OtlpEndpointProviderGraphResolverTests
                     options,
                     "http://collector:4318/custom-logs",
                     ExportProcessorType.Simple);
-                endpointResolvedFromOptions = OtlpLogEndpointOptionsResolver.ResolveEndpoint(options);
+                configuredEndpoints.Add(OtlpEndpointOptionsResolver.ResolveLogEndpoint(options));
             })
             .Build();
 
         var endpointResolvedFromProvider = Assert.Single(
-            OtlpEndpointProviderGraphResolver.ResolveLogEndpoints(provider));
+            OtlpEndpointProviderGraphResolver.ResolveLogEndpoints(provider, configuredEndpoints));
 
-        Assert.Equal(endpointResolvedFromProvider, endpointResolvedFromOptions);
+        Assert.Equal(Assert.Single(configuredEndpoints), endpointResolvedFromProvider);
     }
 
 #if NET
