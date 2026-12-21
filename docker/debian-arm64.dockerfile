@@ -54,8 +54,8 @@ RUN curl -sSfL "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSI
 COPY ./scripts/dotnet-install.sh ./dotnet-install.sh
 
 RUN chmod +x ./dotnet-install.sh \
-    && ./dotnet-install.sh -v 11.0.100 --install-dir /usr/share/dotnet --no-path \
-    && ./dotnet-install.sh -v 10.0.404 --install-dir /usr/share/dotnet --no-path --skip-non-versioned-files \
+    && ./dotnet-install.sh -v 11.0.101 --install-dir /usr/share/dotnet --no-path \
+    && ./dotnet-install.sh -v 10.0.405 --install-dir /usr/share/dotnet --no-path --skip-non-versioned-files \
     && rm dotnet-install.sh
 
 ENV DOTNET_ROOT=/usr/share/dotnet
