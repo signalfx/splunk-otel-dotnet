@@ -100,15 +100,25 @@ public class MockContinuousProfilerCollector : IDisposable
         ctx.GenerateEmptyProtobufResponse<ExportLogsServiceResponse>();
     }
 #else
-    internal async Task WaitForProfileAsync(Func<ExportLogsServiceRequest, bool> matchesProfile, CancellationToken cancellationToken)
+    internal async Task AssertProfileReceivedAsync(
+        Func<ExportLogsServiceRequest, bool> matchesProfile,
+        string expectedProfile,
+        CancellationToken cancellationToken)
     {
-        while (true)
+        try
         {
-            var request = await _completedRequests.Reader.ReadAsync(cancellationToken);
-            if (matchesProfile(request))
+            while (true)
             {
-                return;
+                var request = await _completedRequests.Reader.ReadAsync(cancellationToken);
+                if (matchesProfile(request))
+                {
+                    return;
+                }
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Assert.Fail($"Timed out waiting for {expectedProfile}. The collector received {_logs.Count} profiling batches.");
         }
     }
 
