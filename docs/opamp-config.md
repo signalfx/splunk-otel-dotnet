@@ -125,7 +125,7 @@ eligible matching offer cancels a pending change in this case. If a different
 configuration is already being applied, an eligible rollback can wait in the
 pending slot.
 
-A complete reoffer with the same hash as the config being applied cancels a
+A complete repeat offer with the same hash as the config being applied cancels a
 different pending offer if it passes the throttle. The active attempt continues,
 and the cancellation produces no report or new throttle window.
 
