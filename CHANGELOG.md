@@ -9,6 +9,8 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ### Added
 
+- An SPDX software bill of materials (`sbom.spdx.json`) for each GitHub release.
+
 ### Changed
 
 ### Deprecated
