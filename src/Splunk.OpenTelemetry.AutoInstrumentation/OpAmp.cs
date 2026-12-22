@@ -43,12 +43,13 @@ internal sealed class OpAmp
     private bool _started;
     private bool _stopped;
 
-    public OpAmp(EffectiveConfigStaticSettings staticSettings)
+    public OpAmp(EffectiveConfigStaticSettings staticSettings, TimeSpan remoteConfigThrottleInterval)
         : this(
             () => new EffectiveConfigRecorder(staticSettings, OpenTelemetrySdkDisabledResolver.IsDisabled()),
             UpstreamOpAmpEnabledResolver.IsEnabled,
             UpstreamSdkSetupEnabledResolver.IsEnabled,
-            ProfilerRuntimeConfiguration.GetEffectiveProfilerState)
+            ProfilerRuntimeConfiguration.GetEffectiveProfilerState,
+            remoteConfigThrottleInterval: remoteConfigThrottleInterval)
     {
     }
 
@@ -56,14 +57,17 @@ internal sealed class OpAmp
         Func<EffectiveConfigRecorder> effectiveConfigRecorderFactory,
         Func<bool> opAmpEnabledResolver,
         Func<bool> sdkSetupEnabledResolver,
-        Func<EffectiveProfilerState> profilerStateResolver)
+        Func<EffectiveProfilerState> profilerStateResolver,
+        Func<Action, Action<RemoteConfigStatusReport>, OpAmpRemoteConfigurationListener>? createRemoteConfigurationListener = null,
+        TimeSpan? remoteConfigThrottleInterval = null)
     {
         _effectiveConfigRecorder = new(() => TryCreateEffectiveConfigRecorder(
             effectiveConfigRecorderFactory,
             opAmpEnabledResolver,
             sdkSetupEnabledResolver));
         _profilerStateResolver = profilerStateResolver;
-        _remoteConfigurationListener = new OpAmpRemoteConfigurationListener(NotifyEffectiveConfigChanged, ReportRemoteConfigStatusAsync);
+        _remoteConfigurationListener = createRemoteConfigurationListener?.Invoke(NotifyEffectiveConfigChanged, ReportRemoteConfigStatus)
+            ?? new OpAmpRemoteConfigurationListener(NotifyEffectiveConfigChanged, ReportRemoteConfigStatus, throttleInterval: remoteConfigThrottleInterval);
     }
 
     public void ConfigureOptions(OpAmpClientSettings settings, PluginSettings pluginSettings)
@@ -159,8 +163,14 @@ internal sealed class OpAmp
         }
     }
 
+    public void StartRemoteConfigurationProcessing()
+    {
+        _remoteConfigurationListener.StartProcessing();
+    }
+
     public void StartClientReporting()
     {
+        IOpAmpClient? statusClient;
         lock (_lifecycleLock)
         {
             if (_stopped || _started || _client == null)
@@ -169,9 +179,11 @@ internal sealed class OpAmp
             }
 
             _started = true;
+            statusClient = _remoteConfigStatus != null ? _client : null;
         }
 
         NotifyEffectiveConfigChanged();
+        NotifyRemoteConfigStatusChanged(statusClient);
     }
 
     public IReadOnlyCollection<EffectiveConfigFile> GetEffectiveConfig()
@@ -227,6 +239,7 @@ internal sealed class OpAmp
             client = _remoteConfigurationSubscribed ? _client : null;
             _remoteConfigurationSubscribed = false;
             _client = null;
+            _remoteConfigurationListener.StopProcessing();
         }
 
         if (client != null)
@@ -262,15 +275,8 @@ internal sealed class OpAmp
         }
     }
 
-    private Task ReportRemoteConfigStatusAsync(RemoteConfigStatusReport status)
+    private static void NotifyRemoteConfigStatusChanged(IOpAmpClient? client)
     {
-        IOpAmpClient? client;
-        lock (_lifecycleLock)
-        {
-            _remoteConfigStatus = status;
-            client = _client;
-        }
-
         try
         {
             client?.NotifyRemoteConfigStatusChanged();
@@ -279,8 +285,18 @@ internal sealed class OpAmp
         {
             Log.Error(ex, "Failed to notify the OpAMP client of a remote configuration status change.");
         }
+    }
 
-        return Task.CompletedTask;
+    private void ReportRemoteConfigStatus(RemoteConfigStatusReport status)
+    {
+        IOpAmpClient? client;
+        lock (_lifecycleLock)
+        {
+            _remoteConfigStatus = status;
+            client = _started ? _client : null;
+        }
+
+        NotifyRemoteConfigStatusChanged(client);
     }
 
     private void TryUnsubscribeRemoteConfiguration(IOpAmpClient client)

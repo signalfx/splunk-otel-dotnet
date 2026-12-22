@@ -23,11 +23,11 @@ internal static class NativeContinuousProfilerConfigurator
     private static readonly Lazy<RuntimeConfigurationBinding> Binding = new(() => new RuntimeConfigurationBinding(
         Type.GetType("OpenTelemetry.AutoInstrumentation.NativeMethods, OpenTelemetry.AutoInstrumentation", throwOnError: true)!));
 
-    public static void Configure(
+    public static bool Configure(
         PluginSettings startupSettings,
         ProfilerRemoteConfigState state)
     {
-        Binding.Value.Configure(startupSettings, state);
+        return Binding.Value.Configure(startupSettings, state);
     }
 
     public static void ConfigureStartup(PluginSettings settings, ProfilerRemoteConfigState state)
@@ -62,7 +62,7 @@ internal static class NativeContinuousProfilerConfigurator
             _seedAuthority = Enum.Parse(parameters[1].ParameterType, "Seed");
         }
 
-        public void Configure(PluginSettings startupSettings, ProfilerRemoteConfigState state, bool seed = false)
+        public bool Configure(PluginSettings startupSettings, ProfilerRemoteConfigState state, bool seed = false)
         {
             var cpuSamplingInterval = state.CpuProfilerEnabled
                 ? state.CpuProfilerCallStackInterval
@@ -86,6 +86,8 @@ internal static class NativeContinuousProfilerConfigurator
             {
                 throw new InvalidOperationException($"The upstream continuous profiler configuration failed: {result}.");
             }
+
+            return resultName == "Applied";
         }
     }
 }

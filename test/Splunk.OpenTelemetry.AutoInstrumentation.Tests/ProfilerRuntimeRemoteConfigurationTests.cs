@@ -39,7 +39,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
             {
                 Features = new Features
                 {
-                    RemoteConfig = remoteConfigurationEnabled ? new object() : null
+                    RemoteConfig = remoteConfigurationEnabled ? new RemoteConfigOptions() : null
                 }
             }
         });
@@ -82,7 +82,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
                 {
                     Features = new Features
                     {
-                        RemoteConfig = new object()
+                        RemoteConfig = new RemoteConfigOptions()
                     }
                 }
             });
@@ -297,7 +297,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         {
             OpampDevelopment = new OpampDevelopment
             {
-                Features = new Features { RemoteConfig = remoteConfigurationEnabled ? new object() : null }
+                Features = new Features { RemoteConfig = remoteConfigurationEnabled ? new RemoteConfigOptions() : null }
             }
         });
         ProfilerRuntimeConfiguration.Initialize(startupSettings);
@@ -341,7 +341,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
             {
                 AlwaysOn = new AlwaysOn { CpuProfiler = new CpuProfiler() }
             });
-        ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => { });
+        ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => true);
 
         Assert.False(ProfilerRuntimeConfiguration.Current.MemoryProfilerEnabled);
         Assert.Equal(0u, ProfilerRuntimeConfiguration.Current.MemoryProfilerMaxMemorySamplesPerMinute);
@@ -449,7 +449,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
         });
 
         var exception = Assert.Throws<ProfilerRemoteConfigState.ValidationException>(() =>
-            ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => Assert.Fail("Invalid configuration reached native apply.")));
+            ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => throw new InvalidOperationException("Invalid configuration reached native apply.")));
 
         Assert.Equal(expectedError, exception.Message);
         Assert.Same(previous, ProfilerRuntimeConfiguration.Current);
@@ -474,6 +474,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
             Assert.False(ProfilerRuntimeConfiguration.Current.CpuProfilerEnabled);
             Assert.Equal(0u, ProfilerRuntimeConfiguration.CurrentCpuProfilerCallStackInterval);
             nativeConfigurationApplied = true;
+            return true;
         });
 
         Assert.True(nativeConfigurationApplied);
@@ -505,6 +506,8 @@ public class ProfilerRuntimeRemoteConfigurationTests
             {
                 throw new InvalidOperationException("ActivationFailed");
             }
+
+            return true;
         }));
 
         try
@@ -572,6 +575,8 @@ public class ProfilerRuntimeRemoteConfigurationTests
             {
                 throw new InvalidOperationException("ActivationFailed");
             }
+
+            return true;
         }));
         var read = Task.Run(async () =>
         {
@@ -690,7 +695,7 @@ public class ProfilerRuntimeRemoteConfigurationTests
 
     private static void ApplyConfiguration(YamlRoot configuration)
     {
-        ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => { });
+        ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => true);
     }
 
     private static PluginSettings CreateSettings(NameValueCollection? configuration = null)

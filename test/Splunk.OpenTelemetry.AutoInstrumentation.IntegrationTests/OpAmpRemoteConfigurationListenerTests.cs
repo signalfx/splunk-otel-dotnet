@@ -20,6 +20,7 @@ using System.Reflection;
 using System.Text;
 using OpenTelemetry.OpAmp.Client.Messages;
 using Splunk.OpenTelemetry.AutoInstrumentation.Configuration.FileBasedConfiguration;
+using Splunk.OpenTelemetry.AutoInstrumentation.Configuration.FileBasedConfiguration.Parser;
 using Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
 using Splunk.OpenTelemetry.AutoInstrumentation.RemoteConfig;
 
@@ -32,6 +33,40 @@ public class OpAmpRemoteConfigurationListenerTests
     private const string ValidCpuYaml = CpuProfilerYaml + "          sampling_interval: 1234\n";
     private const string MemoryProfilerYaml = ValidCpuYaml + "        memory_profiler:\n";
     private const string CallgraphsYaml = CpuProfilerYaml + "          sampling_interval: 1200\n      callgraphs:\n";
+
+    [Theory]
+    [InlineData("", 60_000)]
+    [InlineData(" null", 60_000)]
+    [InlineData(" {}", 60_000)]
+    [InlineData("\n      throttle_interval: 0", 0)]
+    [InlineData("\n      throttle_interval: 1500", 1500)]
+    [InlineData("\n      throttle_interval: !!int 1500", 1500)]
+    [InlineData("\n      throttle_interval: ${SPLUNK_TEST_OPAMP_YAML_THROTTLE_MS:-1500}", 1500)]
+    public void YamlRemoteConfigFeatureUsesTheConfiguredThrottleInterval(string remoteConfigValue, int expectedMilliseconds)
+    {
+        var configuration = ParseYamlRemoteConfigFeature(remoteConfigValue);
+        Assert.NotNull(configuration);
+        var settings = new PluginSettings(configuration);
+        Assert.True(settings.OpAmpRemoteConfigEnabled);
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMilliseconds), settings.OpAmpRemoteConfigThrottleInterval);
+    }
+
+    [Theory]
+    [InlineData(" false")]
+    [InlineData(" []")]
+    [InlineData("\n      throttle_interval: invalid")]
+    [InlineData("\n      throttle_interval: 2147483648")]
+    [InlineData("\n      throttle_interval: []")]
+    [InlineData("\n      throttle_interval: -1")]
+    public void YamlRemoteConfigFeatureRejectsInvalidValues(string remoteConfigValue)
+    {
+        Assert.Throws<FormatException>(() =>
+        {
+            var configuration = ParseYamlRemoteConfigFeature(remoteConfigValue);
+            Assert.NotNull(configuration);
+            _ = new PluginSettings(configuration);
+        });
+    }
 
     [Theory]
     [InlineData("distribution: [")]
@@ -74,30 +109,42 @@ public class OpAmpRemoteConfigurationListenerTests
         var appliedCount = 0;
         var nativeApplyCount = 0;
         var timestamp = 0L;
+        Action? queuedWork = null;
         var listener = new OpAmpRemoteConfigurationListener(
             () => appliedCount++,
-            report =>
+            reports.Add,
+            configuration => ProfilerRuntimeConfiguration.Apply(configuration, (_, _) =>
             {
-                reports.Add(report);
-                return Task.CompletedTask;
-            },
-            configuration => ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => nativeApplyCount++),
+                nativeApplyCount++;
+                return true;
+            }),
             () => timestamp,
             yaml =>
             {
                 parseAttempts++;
                 return RemoteConfiguration.ParseYaml(yaml);
-            });
+            },
+            queueProcessing: callback => queuedWork = callback,
+            throttleInterval: TimeSpan.Zero);
+        listener.StartProcessing();
+
+        void ProcessOffer(byte[] hash, string yaml)
+        {
+            listener.HandleRemoteConfiguration(hash, RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(yaml));
+            var work = queuedWork;
+            queuedWork = null;
+            work?.Invoke();
+        }
 
         const string InitialYaml = CpuProfilerYaml + "          sampling_interval: 2000\n      callgraphs:\n        sampling_interval: 100\n";
-        listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(InitialYaml));
+        ProcessOffer([1], InitialYaml);
         Assert.Equal(RemoteConfigStatusCode.Applied, reports.Last().Status);
         var previous = ProfilerRuntimeConfiguration.Current;
 
         foreach (var nextTimestamp in new[] { 0L, 30 * Stopwatch.Frequency, 60 * Stopwatch.Frequency, 3600 * Stopwatch.Frequency })
         {
             timestamp = nextTimestamp;
-            listener.HandleRemoteConfiguration(configHash.ToArray(), RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(invalidYaml));
+            ProcessOffer(configHash.ToArray(), invalidYaml);
         }
 
         Assert.Equal(2, parseAttempts);
@@ -113,7 +160,7 @@ public class OpAmpRemoteConfigurationListenerTests
         }
 
         var nextConfigHash = new byte[] { 4, 5, 6 };
-        listener.HandleRemoteConfiguration(nextConfigHash, RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(ValidCpuYaml));
+        ProcessOffer(nextConfigHash, ValidCpuYaml);
 
         Assert.Equal(3, parseAttempts);
         Assert.Equal(2, appliedCount);
@@ -139,17 +186,18 @@ public class OpAmpRemoteConfigurationListenerTests
         _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
         ProfilerRuntimeConfiguration.Initialize(new PluginSettings(new YamlRoot()) { SnapshotsSamplingInterval = 120 });
         var reports = new List<RemoteConfigStatusReport>();
+        Action? queuedWork = null;
         var listener = new OpAmpRemoteConfigurationListener(
             () => { },
-            report =>
-            {
-                reports.Add(report);
-                return Task.CompletedTask;
-            },
-            configuration => ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => { }));
+            reports.Add,
+            configuration => ProfilerRuntimeConfiguration.Apply(configuration, (_, _) => true),
+            queueProcessing: callback => queuedWork = callback);
+        listener.StartProcessing();
         var yaml = CpuProfilerYaml + cpuSamplingIntervalYaml + "      " + callgraphs + "\n";
 
         listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes(yaml));
+        Assert.NotNull(queuedWork);
+        queuedWork();
 
         Assert.True(reports.Last().Status == RemoteConfigStatusCode.Applied, reports.Last().ErrorMessage);
         Assert.Equal(new[] { RemoteConfigStatusCode.Applying, RemoteConfigStatusCode.Applied }, reports.Select(report => report.Status));
@@ -159,6 +207,16 @@ public class OpAmpRemoteConfigurationListenerTests
         Assert.True(state.SnapshotsEnabled);
         Assert.Equal(expectedSnapshotInterval, state.SnapshotsSamplingInterval);
         Assert.Equal(expectedProbability, state.SnapshotsSelectionRate);
+    }
+
+    private static YamlRoot? ParseYamlRemoteConfigFeature(string remoteConfigValue)
+    {
+        _ = Assembly.LoadFrom(Path.Combine(EnvironmentHelper.GetFalloutBuildOutput(), "net", "OpenTelemetry.AutoInstrumentation.dll"));
+        return YamlConfigurationParser.ParseContent($"""
+            opamp/development:
+              features:
+                remote_config:{remoteConfigValue}
+            """);
     }
 }
 #endif

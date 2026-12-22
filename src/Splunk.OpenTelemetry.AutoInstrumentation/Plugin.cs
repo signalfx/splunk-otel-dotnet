@@ -87,7 +87,7 @@ public class Plugin :
         _metrics = new Metrics(Settings);
         _traces = new Traces(Settings);
         _sdk = new Sdk();
-        _opAmp = new OpAmp(new EffectiveConfigStaticSettings(Settings));
+        _opAmp = new OpAmp(new EffectiveConfigStaticSettings(Settings), Settings.OpAmpRemoteConfigThrottleInterval);
     }
 
     internal static PluginSettings Settings => SettingsFactory.Value;
@@ -368,6 +368,7 @@ public class Plugin :
     /// </summary>
     public void Initialized()
     {
+        _opAmp.StartRemoteConfigurationProcessing();
     }
 
     private static void EnableHighResTimer()

@@ -19,6 +19,7 @@
 
 #if NET
 using System.Buffers;
+using System.Net.WebSockets;
 using Microsoft.AspNetCore.Http;
 #endif
 
@@ -35,9 +36,15 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.IntegrationTests.Helpers;
 
 internal sealed class MockOpAmpServer : IDisposable
 {
+#if NET
+    // OpAMP v1 uses a single zero byte before the protobuf message.
+    private const byte WebSocketHeader = 0x00;
+    private const int MaxWebSocketMessageSize = 8 * 1024 * 1024;
+#endif
+
     private readonly ITestOutputHelper _output;
     private readonly TestHttpServer _listener;
-    private readonly Func<AgentToServer, AgentRemoteConfig?>? _remoteConfiguration;
+    private readonly Action<AgentToServer, ServerToAgent>? _configureRemoteConfigResponse;
 
     private readonly List<Expectation> _expectations = new();
     private readonly BlockingCollection<AgentToServer> _frames = new(10);
@@ -50,15 +57,19 @@ internal sealed class MockOpAmpServer : IDisposable
         ITestOutputHelper output,
         string host = "localhost",
         ServerToAgentFlags firstResponseFlags = 0,
-        Func<AgentToServer, AgentRemoteConfig?>? remoteConfiguration = null)
+        Action<AgentToServer, ServerToAgent>? configureRemoteConfigResponse = null)
     {
         _output = output;
-        _remoteConfiguration = remoteConfiguration;
+        _configureRemoteConfigResponse = configureRemoteConfigResponse;
         _firstResponseFlags = unchecked((long)firstResponseFlags);
 #if NETFRAMEWORK
         _listener = new TestHttpServer(output, HandleHttpRequests, host, "/v1/opamp/");
 #else
-        _listener = new TestHttpServer(output, nameof(MockOpAmpServer), new PathHandler(HandleHttpRequests, "/v1/opamp"));
+        _listener = new TestHttpServer(
+            output,
+            nameof(MockOpAmpServer),
+            enableWebSockets: true,
+            new PathHandler(HandleRequestAsync, "/v1/opamp"));
 #endif
     }
 
@@ -277,8 +288,10 @@ internal sealed class MockOpAmpServer : IDisposable
     }
 #endif
 
-    private byte[] GenerateResponse(AgentToServer frame)
+    private ServerToAgent HandleFrame(AgentToServer frame, CancellationToken cancellationToken = default)
     {
+        RecordEffectiveConfigFrame(frame);
+
         var content = "This is a mock server frame for testing purposes.";
         var flags = unchecked((ulong)Interlocked.Exchange(ref _firstResponseFlags, 0));
         var responseFrame = new ServerToAgent
@@ -293,23 +306,22 @@ internal sealed class MockOpAmpServer : IDisposable
             },
         };
 
-        if (_remoteConfiguration != null)
+        if (_configureRemoteConfigResponse != null)
         {
             responseFrame.Capabilities |= (ulong)ServerCapabilities.OffersRemoteConfig;
-            responseFrame.RemoteConfig = _remoteConfiguration(frame);
+            _configureRemoteConfigResponse(frame, responseFrame);
         }
 
-        return responseFrame.ToByteArray();
+        // Let the response callback record its observations before assertions consume this frame.
+        _frames.Add(frame, cancellationToken);
+        return responseFrame;
     }
 
 #if NETFRAMEWORK
     private void HandleHttpRequests(HttpListenerContext ctx)
     {
         var frame = AgentToServer.Parser.ParseFrom(ctx.Request.InputStream);
-        RecordEffectiveConfigFrame(frame);
-        _frames.Add(frame);
-
-        var response = GenerateResponse(frame);
+        var response = HandleFrame(frame).ToByteArray();
 
         ctx.Response.StatusCode = (int)HttpStatusCode.OK;
         ctx.Response.ContentType = "application/x-protobuf";
@@ -317,23 +329,61 @@ internal sealed class MockOpAmpServer : IDisposable
         ctx.Response.OutputStream.Close();
     }
 #else
-    private async Task HandleHttpRequests(HttpContext ctx)
+    private async Task HandleRequestAsync(HttpContext ctx)
     {
+        if (ctx.WebSockets.IsWebSocketRequest)
+        {
+            await HandleWebSocketAsync(ctx).ConfigureAwait(false);
+            return;
+        }
+
         var frame = await ProcessReceiveAsync(ctx.Request).ConfigureAwait(false);
         if (frame == null)
         {
             return;
         }
 
-        RecordEffectiveConfigFrame(frame);
-        _frames.Add(frame);
-
-        var response = GenerateResponse(frame);
+        var response = HandleFrame(frame, ctx.RequestAborted).ToByteArray();
 
         ctx.Response.StatusCode = (int)HttpStatusCode.OK;
         ctx.Response.ContentType = "application/x-protobuf";
         await ctx.Response.Body.WriteAsync(response).ConfigureAwait(false);
         await ctx.Response.CompleteAsync().ConfigureAwait(false);
+    }
+
+    private async Task HandleWebSocketAsync(HttpContext ctx)
+    {
+        using var socket = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        var cancellationToken = ctx.RequestAborted;
+        var messageBuffer = new ArrayBufferWriter<byte>();
+        while (socket.State == WebSocketState.Open)
+        {
+            var chunk = await socket.ReceiveAsync(messageBuffer.GetMemory(4096), cancellationToken).ConfigureAwait(false);
+            if (chunk.MessageType == WebSocketMessageType.Close)
+            {
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            Assert.Equal(WebSocketMessageType.Binary, chunk.MessageType);
+            messageBuffer.Advance(chunk.Count);
+            Assert.InRange(messageBuffer.WrittenCount, 0, MaxWebSocketMessageSize);
+            if (!chunk.EndOfMessage)
+            {
+                continue;
+            }
+
+            Assert.True(messageBuffer.WrittenCount > 0, "Expected an OpAMP WebSocket header.");
+            Assert.Equal(WebSocketHeader, messageBuffer.WrittenSpan[0]);
+            var frame = AgentToServer.Parser.ParseFrom(messageBuffer.WrittenSpan[1..]);
+            messageBuffer.Clear();
+
+            var response = HandleFrame(frame, cancellationToken);
+            var responseBytes = new byte[1 + response.CalculateSize()];
+            responseBytes[0] = WebSocketHeader;
+            response.WriteTo(responseBytes.AsSpan(1));
+            await socket.SendAsync(responseBytes.AsMemory(), WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+        }
     }
 #endif
 

@@ -86,13 +86,63 @@ are enabled, the distribution advertises `AcceptsRemoteConfig` and
 `AgentRemoteConfig.AgentConfigMap` entry named `splunk.remote.config` with
 content type `application/yaml`.
 
-The distribution reports remote configuration status for each new
-`AgentRemoteConfig.config_hash`. It sends `Applying` before processing the
-payload, then `Applied` after the payload is applied or `Failed` with an error
-message when the payload cannot be applied. YAML parsing errors include a line
-and column when available. If YAML parsing or validation fails, the
-distribution rejects the entire payload and keeps the previously active
-configuration.
+Over HTTP and WebSocket, the plugin readies its remote config listener after
+instrumentation initializes and before the OpAMP transport starts. The listener
+dispatches the first accepted offer immediately to a background worker. Each
+accepted offer starts a throttle interval at receipt, even if validation or
+application fails. The interval defaults to 60 seconds.
+
+To change it, set
+`SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL` or
+`opamp/development.features.remote_config.throttle_interval` in file-based
+configuration. Use an integer from `0` through `2147483647` milliseconds.
+An omitted value uses the default. An invalid YAML interval causes a
+configuration error. When configuring directly through the environment variable,
+an invalid value uses the default. A value of `0` disables remote configuration
+throttling.
+
+The distribution logs and discards a changed offer received during the interval
+without sending a status or effective configuration notification for it. The
+60-second default breaks immediate feedback from offers that arrive within the
+window. A server can sustain a paced exchange by sending each new offer after
+the window expires. A single accepted offer can produce several reports.
+
+The server can resend a discarded offer after the interval elapses. Every offer,
+including a resend, requires the complete `splunk.remote.config` file. For the
+most recently attempted hash, a validation failure ends retries. An application
+failure allows two retries, for a maximum of three attempts. Each application
+retry must arrive at least 30 seconds after the previous failure and pass the
+configured throttle. Attempting a different hash resets the retry history.
+Skipped replays leave the throttle window unchanged.
+
+Eligible offers are processed one at a time. When an offer is waiting to be
+processed, the newest eligible offer replaces it. Superseded offers produce no
+status or effective configuration reports.
+
+Offers matching the configuration in use preserve the interval and the status
+of the last attempt when no active attempt can change that configuration. An
+eligible matching offer cancels a pending change in this case. If a different
+configuration is already being applied, an eligible rollback can wait in the
+pending slot.
+
+A complete repeat offer with the same hash as the config being applied cancels a
+different pending offer if it passes the throttle. The active attempt continues,
+and the cancellation produces no report or new throttle window.
+
+The distribution sets `Applying` for the `AgentRemoteConfig.config_hash` being
+processed, then sets `Applied` or `Failed`. A failed attempt includes an error
+message. YAML parsing errors include a line and column when available. If YAML
+parsing or validation fails, the distribution rejects the entire payload and
+keeps the previously active configuration. A change to effective profiler
+settings triggers an effective configuration report. A terminal status triggers
+reporting even if the server sends no more offers.
+The OpAMP client can coalesce pending status updates and send the latest status.
+
+When the OpAMP client finishes starting, the plugin notifies it of the current
+effective configuration and any status recorded during startup. Server-requested
+full-state reports follow their own schedule. Shutdown drops any offer still
+waiting to be processed. The client can discard queued terminal status reports
+during shutdown. An active attempt can finish after OpAMP reporting stops.
 
 After a remote configuration is applied, subsequent OpAMP effective
 configuration reports reflect the active CPU, memory, and Callgraph profiling
