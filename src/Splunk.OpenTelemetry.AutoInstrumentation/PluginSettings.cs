@@ -45,6 +45,8 @@ internal class PluginSettings
         var otlpEndpoint = source.GetString(ConfigurationKeys.OpenTelemetry.OtlpEndpoint);
         IsOtlpEndpointSet = !string.IsNullOrEmpty(otlpEndpoint);
         OpAmpRemoteConfigEnabled = source.GetBool(ConfigurationKeys.Splunk.OpAmp.RemoteConfig) ?? false;
+        OpAmpRemoteConfigThrottleInterval = ResolveRemoteConfigThrottleInterval(
+            source.GetInt32(ConfigurationKeys.Splunk.OpAmp.RemoteConfigThrottleInterval));
 
         SnapshotsEnabled = source.GetBool(ConfigurationKeys.Splunk.Snapshots.Enabled) ?? false;
         var snapshotInterval = source.GetInt32(ConfigurationKeys.Splunk.Snapshots.SamplingIntervalMs) ?? Constants.DefaultSnapshotSamplingIntervalMs;
@@ -91,7 +93,15 @@ internal class PluginSettings
         TraceResponseHeaderEnabled = traceConfig?.Aspnetcore?.ResponseHeaderEnabled ?? Constants.DefaultTraceResponseHeaderEnabled;
 #endif
 
-        OpAmpRemoteConfigEnabled = configuration.OpampDevelopment?.Features?.RemoteConfig != null;
+        var remoteConfig = configuration.OpampDevelopment?.Features?.RemoteConfig;
+        var throttleInterval = remoteConfig?.ThrottleInterval;
+        if (throttleInterval is < 0)
+        {
+            throw new FormatException("opamp/development.features.remote_config.throttle_interval must be a non-negative integer in milliseconds.");
+        }
+
+        OpAmpRemoteConfigEnabled = remoteConfig != null;
+        OpAmpRemoteConfigThrottleInterval = ResolveRemoteConfigThrottleInterval(throttleInterval);
 
         var profilingConfig = configuration.Distribution?.Splunk?.Profiling;
         if (profilingConfig != null)
@@ -173,6 +183,8 @@ internal class PluginSettings
 
     public bool OpAmpRemoteConfigEnabled { get; }
 
+    public TimeSpan OpAmpRemoteConfigThrottleInterval { get; }
+
     public static PluginSettings FromDefaultSources()
     {
         if (IsYamlConfigEnabled)
@@ -202,5 +214,10 @@ internal class PluginSettings
         };
 
         return new PluginSettings(configurationSource);
+    }
+
+    private static TimeSpan ResolveRemoteConfigThrottleInterval(int? milliseconds)
+    {
+        return TimeSpan.FromMilliseconds(milliseconds is >= 0 ? milliseconds.Value : Constants.DefaultOpAmpRemoteConfigThrottleIntervalMilliseconds);
     }
 }

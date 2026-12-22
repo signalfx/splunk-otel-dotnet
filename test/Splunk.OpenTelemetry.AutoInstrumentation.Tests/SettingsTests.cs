@@ -140,6 +140,7 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.Tests
             Assert.Equal(3000u, settings.ProfilerHttpClientTimeout);
             Assert.Equal(500u, settings.ProfilerExportInterval);
             Assert.False(settings.OpAmpRemoteConfigEnabled);
+            Assert.Equal(TimeSpan.FromSeconds(60), settings.OpAmpRemoteConfigThrottleInterval);
 #if NET
             Assert.False(settings.MemoryProfilerEnabled);
             Assert.Equal(200u, settings.MemoryProfilerMaxMemorySamplesPerMinute);
@@ -158,22 +159,20 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.Tests
             Assert.True(settings.OpAmpRemoteConfigEnabled);
         }
 
-        [Fact]
-        internal void PluginSettings_ReadsOpAmpRemoteConfigFromYaml()
+        [Theory]
+        [InlineData("1500", 1500)]
+        [InlineData("0", 0)]
+        [InlineData("-1", 60_000)]
+        [InlineData("invalid", 60_000)]
+        internal void PluginSettings_ReadsRemoteConfigThrottleIntervalFromEnvironment(string interval, int expectedMilliseconds)
         {
-            var settings = new PluginSettings(
-                new YamlRoot
+            var settings = new PluginSettings(new NameValueConfigurationSource(
+                new NameValueCollection
                 {
-                    OpampDevelopment = new OpampDevelopment
-                    {
-                        Features = new Features
-                        {
-                            RemoteConfig = new object()
-                        }
-                    }
-                });
+                    ["SPLUNK_OPAMP_REMOTE_CONFIG_THROTTLE_INTERVAL"] = interval
+                }));
 
-            Assert.True(settings.OpAmpRemoteConfigEnabled);
+            Assert.Equal(TimeSpan.FromMilliseconds(expectedMilliseconds), settings.OpAmpRemoteConfigThrottleInterval);
         }
 
         [Fact]
@@ -212,6 +211,7 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.Tests
             Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.AccessToken, null);
             Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.TraceResponseHeaderEnabled, null);
             Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.OpAmp.RemoteConfig, null);
+            Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.OpAmp.RemoteConfigThrottleInterval, null);
             Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.AlwaysOnProfiler.CpuProfilerEnabled, null);
             Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.AlwaysOnProfiler.CallStackInterval, null);
             Environment.SetEnvironmentVariable(ConfigurationKeys.Splunk.AlwaysOnProfiler.ProfilerLogsEndpoint, null);

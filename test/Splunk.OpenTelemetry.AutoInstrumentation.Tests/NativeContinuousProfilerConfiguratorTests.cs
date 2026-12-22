@@ -90,8 +90,9 @@ public class NativeContinuousProfilerConfiguratorTests
                 }
             }
         };
-        binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(configuration));
+        var changed = binding.Configure(startupSettings, ProfilerRemoteConfigState.FromRemoteConfiguration(configuration));
 
+        Assert.True(changed);
         Assert.Equal(Authority.ControlPlane, NativeMethodsStub.LastAuthority);
         Assert.Equal(1040u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
         Assert.Equal(104u, NativeMethodsStub.LastConfiguration.SnapshotSamplingInterval);
@@ -167,8 +168,9 @@ public class NativeContinuousProfilerConfiguratorTests
         var startupSettings = new PluginSettings(new NameValueConfigurationSource(new NameValueCollection()));
         NativeMethodsStub.Result = ApplyResult.NoChange;
 
-        binding.Configure(startupSettings, CreateState(cpuProfilerEnabled: false, cpuProfilerCallStackInterval: 0));
+        var changed = binding.Configure(startupSettings, CreateState(cpuProfilerEnabled: false, cpuProfilerCallStackInterval: 0));
 
+        Assert.False(changed);
         Assert.Equal(0u, NativeMethodsStub.LastConfiguration.CpuSamplingInterval);
         Assert.Equal(0u, NativeMethodsStub.LastConfiguration.MaxMemorySamplesPerMinute);
     }

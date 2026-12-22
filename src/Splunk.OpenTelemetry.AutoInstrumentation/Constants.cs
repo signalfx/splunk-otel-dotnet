@@ -44,6 +44,8 @@ internal static class Constants
 
     public const string DefaultFileBasedConfigFileName = "config.yaml";
 
+    public const int DefaultOpAmpRemoteConfigThrottleIntervalMilliseconds = 60_000;
+
     public static class Ingest
     {
         public const string TracesIngestTemplate = "https://ingest.{0}.observability.splunkcloud.com/v2/trace/otlp";

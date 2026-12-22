@@ -24,6 +24,7 @@ using OpenTelemetry.OpAmp.Client.Messages;
 using OpenTelemetry.OpAmp.Client.Settings;
 using OpenTelemetry.Trace;
 using Splunk.OpenTelemetry.AutoInstrumentation.Configuration;
+using Splunk.OpenTelemetry.AutoInstrumentation.Configuration.FileBasedConfiguration;
 using Splunk.OpenTelemetry.AutoInstrumentation.EffectiveConfig;
 using Splunk.OpenTelemetry.AutoInstrumentation.RemoteConfig;
 
@@ -100,7 +101,10 @@ public class OpAmpTests
     [Fact]
     public void RemoteConfigurationStatusGetterCompletesDuringNotificationsAndKeepsStableSnapshots()
     {
-        var opAmp = CreateRemoteConfiguredOpAmp();
+        var dispatcher = new TestRemoteConfigDispatcher();
+        var opAmp = CreateRemoteConfiguredOpAmp(
+            queueProcessing: dispatcher.Queue,
+            throttleInterval: TimeSpan.Zero);
         var reports = new List<RemoteConfigStatusReport>();
         var client = new TestOpAmpClient(onRemoteNotify: () =>
         {
@@ -109,41 +113,149 @@ public class OpAmpTests
             reports.Add(Assert.IsType<RemoteConfigStatusReport>(getter.GetAwaiter().GetResult()));
         });
         opAmp.ConfigureClient(client);
-        var configHash = new byte[] { 1, 2, 3 };
+        opAmp.StartClientReporting();
+        Assert.Equal(1, client.NotificationCount);
+        Assert.False(dispatcher.HasQueuedWork);
+        var listener = Assert.IsType<OpAmpRemoteConfigurationListener>(client.RemoteConfigurationListener);
+        var body = Encoding.UTF8.GetBytes("{}");
 
-        Assert.IsType<OpAmpRemoteConfigurationListener>(client.RemoteConfigurationListener)
-            .HandleRemoteConfiguration(configHash, contentType: null, body: null);
+        listener.HandleRemoteConfiguration([1, 2, 3], RemoteConfiguration.RemoteConfigContentType, body);
+        dispatcher.RunNext();
+        listener.HandleRemoteConfiguration([4, 5, 6], "text/plain", body);
+        dispatcher.RunNext();
 
-        Assert.Collection(
-            reports,
-            report => Assert.Equal(RemoteConfigStatusCode.Applying, report.Status),
-            report => Assert.Equal(RemoteConfigStatusCode.Applied, report.Status));
-        Assert.Equal(new byte[] { 1, 2, 3 }, reports[0].LastRemoteConfigHash.ToArray());
-        Assert.Same(reports[1], opAmp.GetRemoteConfigStatus());
-        Assert.Equal(2, client.RemoteNotificationCount);
+        Assert.Equal(
+            new[] { RemoteConfigStatusCode.Applying, RemoteConfigStatusCode.Applied, RemoteConfigStatusCode.Applying, RemoteConfigStatusCode.Failed },
+            reports.Select(report => report.Status));
+        Assert.Equal(new byte[] { 1, 2, 3 }, reports[1].LastRemoteConfigHash.ToArray());
+        Assert.Equal(new byte[] { 4, 5, 6 }, reports[3].LastRemoteConfigHash.ToArray());
+        Assert.Same(reports[3], opAmp.GetRemoteConfigStatus());
+        Assert.Equal(4, client.RemoteNotificationCount);
+        Assert.Equal(2, client.NotificationCount);
+        opAmp.StopClientReporting();
     }
 
     [Fact]
-    public void RemoteConfigurationCleanupUnsubscribesOnceAndPreventsLateBindingOrNotifications()
+    public void RemoteConfigNotificationFailurePreservesAppliedStatus()
+    {
+        var dispatcher = new TestRemoteConfigDispatcher();
+        var applicationCount = 0;
+        var opAmp = CreateRemoteConfiguredOpAmp(
+            queueProcessing: dispatcher.Queue,
+            applyConfiguration: _ => applicationCount++);
+        var client = new TestOpAmpClient(onRemoteNotify: () => throw new InvalidOperationException("Status notification failed."));
+        opAmp.ConfigureClient(client);
+        opAmp.StartClientReporting();
+        var listener = Assert.IsType<OpAmpRemoteConfigurationListener>(client.RemoteConfigurationListener);
+
+        listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, Encoding.UTF8.GetBytes("{}"));
+        dispatcher.RunNext();
+
+        var status = Assert.IsType<RemoteConfigStatusReport>(opAmp.GetRemoteConfigStatus());
+        Assert.Equal(RemoteConfigStatusCode.Applied, status.Status);
+        Assert.Equal(new byte[] { 1 }, status.LastRemoteConfigHash.ToArray());
+        Assert.Equal(1, applicationCount);
+        Assert.Equal(2, client.RemoteNotificationCount);
+        Assert.Equal(2, client.NotificationCount);
+        opAmp.StopClientReporting();
+    }
+
+    [Fact]
+    public void RemoteConfigOffersAreAdmittedAfterWorkerStartupAndReportedAfterClientStartup()
+    {
+        var dispatcher = new TestRemoteConfigDispatcher();
+        var opAmp = CreateRemoteConfiguredOpAmp(
+            queueProcessing: dispatcher.Queue,
+            startRemoteConfigProcessing: false);
+        var reports = new List<RemoteConfigStatusReport>();
+        var client = new TestOpAmpClient(onRemoteNotify: () => reports.Add(opAmp.GetRemoteConfigStatus()!));
+        opAmp.ConfigureClient(client);
+        var listener = Assert.IsType<OpAmpRemoteConfigurationListener>(client.RemoteConfigurationListener);
+        var firstBody = Encoding.UTF8.GetBytes("{}");
+        var secondBody = Encoding.UTF8.GetBytes("distribution: {}");
+        listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, firstBody);
+
+        Assert.False(dispatcher.HasQueuedWork);
+        Assert.Null(opAmp.GetRemoteConfigStatus());
+
+        opAmp.StartRemoteConfigurationProcessing();
+        Assert.False(dispatcher.HasQueuedWork);
+
+        listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, secondBody);
+        dispatcher.RunNext();
+
+        var firstStatus = Assert.IsType<RemoteConfigStatusReport>(opAmp.GetRemoteConfigStatus());
+        Assert.Equal(RemoteConfigStatusCode.Applied, firstStatus.Status);
+        Assert.Equal(new byte[] { 2 }, firstStatus.LastRemoteConfigHash.ToArray());
+        Assert.Empty(reports);
+        Assert.Equal(0, client.NotificationCount);
+
+        opAmp.StartClientReporting();
+        Assert.Equal(1, client.NotificationCount);
+        Assert.Same(firstStatus, Assert.Single(reports));
+        opAmp.StopClientReporting();
+    }
+
+    [Fact]
+    public async Task ActiveRemoteConfigApplicationCanFinishAfterReportingStops()
+    {
+        var dispatcher = new TestRemoteConfigDispatcher();
+        var enteredApplication = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseApplication = new ManualResetEventSlim();
+        var opAmp = CreateRemoteConfiguredOpAmp(
+            queueProcessing: dispatcher.Queue,
+            applyConfiguration: _ =>
+            {
+                enteredApplication.SetResult(true);
+                if (!releaseApplication.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    throw new TimeoutException("Timed out waiting to finish the active attempt.");
+                }
+            },
+            throttleInterval: TimeSpan.Zero);
+        var reports = new List<RemoteConfigStatusReport>();
+        var client = new TestOpAmpClient(onRemoteNotify: () => reports.Add(opAmp.GetRemoteConfigStatus()!));
+        opAmp.ConfigureClient(client);
+        opAmp.StartClientReporting();
+        var listener = Assert.IsType<OpAmpRemoteConfigurationListener>(client.RemoteConfigurationListener);
+        var body = Encoding.UTF8.GetBytes("{}");
+        listener.HandleRemoteConfiguration([1], RemoteConfiguration.RemoteConfigContentType, body);
+
+        var activeAttempt = Task.Run(dispatcher.RunNext);
+        try
+        {
+            await CompletesAsync(enteredApplication.Task);
+            var updatedBody = Encoding.UTF8.GetBytes("distribution: {}");
+            await CompletesAsync(Task.Run(() => listener.HandleRemoteConfiguration([2], RemoteConfiguration.RemoteConfigContentType, updatedBody)));
+            await CompletesAsync(Task.Run(opAmp.StopClientReporting));
+        }
+        finally
+        {
+            releaseApplication.Set();
+            await CompletesAsync(activeAttempt);
+        }
+
+        var result = Assert.IsType<RemoteConfigStatusReport>(opAmp.GetRemoteConfigStatus());
+        Assert.Equal(RemoteConfigStatusCode.Applied, result.Status);
+        Assert.Equal(new byte[] { 1 }, result.LastRemoteConfigHash.ToArray());
+        Assert.False(dispatcher.HasQueuedWork);
+        Assert.Equal(RemoteConfigStatusCode.Applying, Assert.Single(reports).Status);
+    }
+
+    [Fact]
+    public void RemoteConfigurationCleanupUnsubscribesExactlyOnce()
     {
         var opAmp = CreateRemoteConfiguredOpAmp();
         var client = new TestOpAmpClient();
         opAmp.ConfigureClient(client);
-        var listener = Assert.IsType<OpAmpRemoteConfigurationListener>(client.RemoteConfigurationListener);
-        listener.HandleRemoteConfiguration(new byte[] { 1 }, contentType: null, body: null);
-        var statusBeforeStop = opAmp.GetRemoteConfigStatus();
+        opAmp.StartClientReporting();
 
         opAmp.StopClientReporting();
         opAmp.StopClientReporting();
         opAmp.ConfigureClient(client);
-        listener.HandleRemoteConfiguration(new byte[] { 2 }, contentType: null, body: null);
 
         Assert.Equal(1, client.SubscriptionCount);
         Assert.Equal(1, client.UnsubscriptionCount);
-        Assert.Equal(2, client.RemoteNotificationCount);
-        Assert.NotNull(statusBeforeStop);
-        Assert.Equal(RemoteConfigStatusCode.Applied, statusBeforeStop.Status);
-        Assert.Equal(new byte[] { 1 }, statusBeforeStop.LastRemoteConfigHash.ToArray());
     }
 
     [Fact]
@@ -516,16 +628,36 @@ public class OpAmpTests
         return opAmp;
     }
 
-    private static OpAmp CreateRemoteConfiguredOpAmp()
+    private static OpAmp CreateRemoteConfiguredOpAmp(
+        Action<Action>? queueProcessing = null,
+        Action<YamlRoot?>? applyConfiguration = null,
+        TimeSpan? throttleInterval = null,
+        bool startRemoteConfigProcessing = true)
     {
         var pluginSettings = new PluginSettings(new NameValueConfigurationSource(
             new NameValueCollection
             {
                 [ConfigurationKeys.Splunk.OpAmp.RemoteConfig] = "true"
             }));
-        ProfilerRuntimeConfiguration.Initialize(pluginSettings);
-        var opAmp = CreateOpAmp();
+        var opAmp = CreateOpAmp(
+            createRemoteConfigurationListener: (onApplied, reportStatus) => new OpAmpRemoteConfigurationListener(
+                onApplied,
+                reportStatus,
+                configuration =>
+                {
+                    applyConfiguration?.Invoke(configuration);
+                    return true;
+                },
+                getTimestamp: () => 0,
+                parseYaml: _ => null,
+                queueProcessing: queueProcessing,
+                throttleInterval: throttleInterval));
         opAmp.ConfigureOptions(new OpAmpClientSettings(), pluginSettings);
+        if (startRemoteConfigProcessing)
+        {
+            opAmp.StartRemoteConfigurationProcessing();
+        }
+
         return opAmp;
     }
 
@@ -533,13 +665,15 @@ public class OpAmpTests
         Func<EffectiveConfigRecorder>? recorderFactory = null,
         bool opAmpEnabled = true,
         bool sdkSetupEnabled = true,
-        Func<EffectiveProfilerState>? profilerStateResolver = null)
+        Func<EffectiveProfilerState>? profilerStateResolver = null,
+        Func<Action, Action<RemoteConfigStatusReport>, OpAmpRemoteConfigurationListener>? createRemoteConfigurationListener = null)
     {
         return new OpAmp(
             recorderFactory ?? (() => CreateRecorder()),
             () => opAmpEnabled,
             () => sdkSetupEnabled,
-            profilerStateResolver ?? (() => EffectiveProfilerState.None));
+            profilerStateResolver ?? (() => EffectiveProfilerState.None),
+            createRemoteConfigurationListener);
     }
 
     private static EffectiveConfigRecorder CreateRecorder(Func<IReadOnlyList<EffectiveOtlpEndpoint>?>? bridgeResolver = null)

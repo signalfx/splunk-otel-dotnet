@@ -18,5 +18,5 @@ namespace Splunk.OpenTelemetry.AutoInstrumentation.Configuration.FileBasedConfig
 
 internal class Features
 {
-    public object? RemoteConfig { get; set; }
+    public RemoteConfigOptions? RemoteConfig { get; set; }
 }
