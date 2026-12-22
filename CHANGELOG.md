@@ -5,7 +5,23 @@ All notable changes to this component are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased](https://github.com/signalfx/splunk-otel-dotnet/compare/v1.18.0...HEAD)
+## [Unreleased](https://github.com/signalfx/splunk-otel-dotnet/compare/v1.19.0...HEAD)
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [1.19.0](https://github.com/signalfx/splunk-otel-dotnet/compare/v1.18.0...v1.19.0)
+
+This release is built on top of [OpenTelemetry .NET Auto Instrumentation v1.21.0](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/releases/tag/v1.21.0).
 
 ### Added
 
@@ -14,7 +30,6 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ### Changed
 
-- Updated to [OpenTelemetry .NET Auto Instrumentation v1.21.0](https://github.com/open-telemetry/opentelemetry-dotnet-instrumentation/releases/tag/v1.21.0).
 - OpAMP validates the CPU and Callgraph sampling intervals, memory sample limit,
   and Callgraph selection probability before applying a profiling update. When
   both profilers are enabled, the CPU interval must be a multiple of the
@@ -22,16 +37,12 @@ This component adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
   updates, the agent logs the reason, reports `Failed`, and keeps the active
   configuration.
 
-### Deprecated
-
 ### Removed
 
 - The Zipkin trace exporter was removed. Deployments with
   `OTEL_TRACES_EXPORTER=zipkin` stop sending traces after the upgrade. Before
   upgrading, set `OTEL_TRACES_EXPORTER=otlp` and configure a destination that
   accepts OTLP traces.
-
-### Fixed
 
 ### Security
 
